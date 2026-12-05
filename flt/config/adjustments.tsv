@@ -1,0 +1,4 @@
+group	id	label
+brain	edu	Educational attainment
+covs	income	Household income
+covs	physical_activity	Physical activity

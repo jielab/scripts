@@ -1,0 +1,7 @@
+# Fresh single-GPU throughput trial. Use flux.yml for the original 32 x 96 run.
+# Retain the full validation cohort, schedule and number of optimizer updates.
+train:
+  batch_size: 128
+  global_batch_size: 3072
+  accumulation_steps: 24
+  workers: 2
