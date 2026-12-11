@@ -384,6 +384,14 @@ def verify_stat_identity(expected,label="Scientific file identity changed: ",all
     if not isinstance(expected,dict) or not isinstance(expected.get("path"),str):
         raise ValueError("Invalid recorded scientific file identity")
     actual=path_identity(expected["path"])
+    if expected.get("verification") == "source_sha256":
+        source = Path(expected["path"]).resolve()
+        if (source.is_relative_to(Path(__file__).resolve().parent)
+                and source.is_file() and source.suffix in {".py", ".sh", ".R"}
+                and actual.get("size") == expected.get("size")
+                and hashlib.sha256(source.read_bytes()).hexdigest() == expected.get("sha256")):
+            return
+        raise ValueError(label + expected["path"] + "; source content changed")
     if allow_missing and expected.get("status") in {"missing","missing_or_not_file"}:
         if "size" not in actual: return
     elif all(isinstance(expected.get(k),int) and not isinstance(expected[k],bool) for k in ("size","mtime_ns")) and all(actual.get(k)==expected[k] for k in ("size","mtime_ns")):
@@ -611,6 +619,28 @@ def execute_local(plan,out,commands,state,jobs_n=1):
     return state
 
 
+def history_terminal_states(text):
+    """Accept only terminal history without a later state-changing event."""
+    states = {}
+    job = None
+    for line in text.splitlines():
+        header = re.match(r"^Job <(\d+)>", line)
+        if header:
+            job = int(header[1])
+            states.pop(job, None)
+        event = re.match(r"^[A-Z][a-z]{2} [A-Z][a-z]{2}\s+\d+ \d\d:\d\d:\d\d: (.*)$", line)
+        if job is None or not event:
+            continue
+        message = event[1]
+        if message.startswith("Done successfully"):
+            states[job] = "DONE"
+        elif message.startswith("Exited with exit code"):
+            states[job] = "EXIT"
+        elif not message.startswith("Post job process done successfully"):
+            states.pop(job, None)
+    return states
+
+
 def scheduler_states(state,bjobs):
     ids=[str(row["job_id"]) for row in state["jobs"].values() if row.get("status")=="submitted"]
     if not ids: return {}
@@ -620,6 +650,13 @@ def scheduler_states(state,bjobs):
         fields=line.split()
         if len(fields)==2 and fields[0].isdigit() and fields[1] in ACTIVE|{"DONE","EXIT","UNKWN","ZOMBI"}:
             parsed[int(fields[0])]=fields[1]
+    missing = [job for job in ids if int(job) not in parsed]
+    if missing and shutil.which("bhist"):
+        history = subprocess.run(["bhist", "-l", *missing], capture_output=True, text=True,
+                                 timeout=30, env={**os.environ, "LC_ALL": "C"})
+        if history.returncode == 0:
+            archived = history_terminal_states(history.stdout)
+            parsed.update({int(job): archived[int(job)] for job in missing if int(job) in archived})
     if result.returncode and not parsed: raise RuntimeError("Cannot establish scheduler state: "+result.stderr.strip())
     return parsed
 
@@ -694,7 +731,23 @@ def retry_failed_hpc(plan,out,commands,state,bsub,bjobs,bmod,timeout):
             if scheduler_states(state,bjobs).get(root["old_id"])!="EXIT":
                 raise RuntimeError("Previously failed job is no longer confirmed EXIT: "+name)
             record["status"]="retry_pending"; save_state(out,state)
-        subset=dict(plan,jobs=[job])
+        # LSF cannot accept done(old_id) once a completed parent has aged out
+        # of bjobs. Omit only proven DONE parents with valid scientific receipts;
+        # the worker still checks every original dependency in the frozen plan.
+        observed = scheduler_states(state, bjobs)
+        satisfied = set()
+        for parent in set(job['deps']) | ({job['throttle_after']} if job['throttle_after'] else set()):
+            parent_record = state['jobs'].get(parent, {})
+            if observed.get(parent_record.get('job_id')) == 'DONE':
+                proof = receipt_for_submission(run_receipt(out, parent, plan['identity']), parent_record)
+                if proof is None or proof.get('status') != 'succeeded':
+                    raise RuntimeError('DONE parent lacks a successful receipt: ' + parent)
+                satisfied.add(parent)
+        retry_job = dict(job, deps=[p for p in job['deps'] if p not in satisfied],
+                         throttle_after=None if job['throttle_after'] in satisfied else job['throttle_after'])
+        root['verified_completed_parents'] = {p: state['jobs'][p]['job_id'] for p in sorted(satisfied)}
+        save_state(out, state)
+        subset=dict(plan,jobs=[retry_job])
         submit_hpc(subset,out,commands,state,bsub,timeout)
         root["new_id"]=state["jobs"][name]["job_id"]; save_state(out,state)
     context["status"]="releasing"; save_state(out,state)

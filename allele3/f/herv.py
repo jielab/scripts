@@ -477,6 +477,68 @@ def modern_archaic_label_reference(label):
     return reference
 
 
+_SUMMARY_CONTEXT = None
+
+
+def modern_summary_initialize(total, counts, minimum, references):
+    global _SUMMARY_CONTEXT
+    background = modern_Background.__new__(modern_Background)
+    background.total = defaultdict(lambda: np.zeros(2), total)
+    background.counts = defaultdict(lambda: np.zeros(2), counts)
+    background.minimum = minimum
+    _SUMMARY_CONTEXT = background, set(references)
+
+
+def modern_summary_exposure(path):
+    background, reference_set = _SUMMARY_CONTEXT
+    blocks = defaultdict(lambda: defaultdict(lambda: np.zeros(5)))
+    outside, reference_audit = Counter(), Counter()
+    rates = {}
+    for r in modern_rows(path):
+        if r["population_mode"] != "all" or r["threshold"] not in {"5", "10"}:
+            continue
+        c = canonical_chrom(r["chrom"])
+        if c not in MODERN_AUTOSOMES:
+            continue
+        reference = modern_archaic_label_reference(r["label"])
+        if reference is not None:
+            selected = reference in reference_set
+            reference_audit[(r["label"], reference, selected)] += 1
+            if not selected:
+                continue
+        key = r["label"], int(r["threshold"]), r["sensitivity"]
+        n, m = int(r["n_sites"]), int(r["n_multi"])
+        if r["block_id"] == "outside_partition":
+            outside[key] += n
+            continue
+        v = blocks[key][c + ":" + r["block_id"]]
+        rate_key = c, background.key(r)
+        if rate_key not in rates:
+            rates[rate_key] = background.rate(*rate_key)
+        rate = rates[rate_key]
+        if rate is None:
+            v[3:] += [m, n]
+        else:
+            v[:3] += [m, n * rate, n]
+    print(f"[summary exposure complete] {path}", flush=True)
+    return {k: dict(v) for k, v in blocks.items()}, outside, reference_audit
+
+
+def modern_summary_result(task):
+    key, vals, outside, coverage, bootstrap, seed = task
+    o, e, n, removed_o, removed_n = np.sum(list(vals.values()), axis=0)
+    supported = n / (n + removed_n) if n + removed_n else 0.
+    usable = {b: v[:2] for b, v in vals.items() if v[2] > 0}
+    low, high, p = scan.bootstrap_statistics(usable, bootstrap, seed) if e > 0 else (None, None, None)
+    status = "complete" if supported >= coverage and len(usable) >= 20 and e > 0 else "low_support_or_few_blocks"
+    return dict(label=key[0], threshold=key[1], sensitivity=key[2],
+                observed_multi=o, expected_multi=e, oe=o/e if e else None,
+                ci_low=low, ci_high=high, bootstrap_p=p, fdr=None,
+                supported_sites=int(n), excluded_sites=int(removed_n), excluded_multi=int(removed_o),
+                supported_fraction=supported, block_count=len(usable),
+                outside_partition_sites=outside, status=status)
+
+
 @transactional("summary_manifest.json")
 def modern_summarize_common_support(modern, out, minimum=100, coverage=.99, bootstrap=2000, seed=20261027,
                              archaic_references=None, *, include_ibdmix=False):
@@ -484,48 +546,29 @@ def modern_summarize_common_support(modern, out, minimum=100, coverage=.99, boot
     out.mkdir(parents=True, exist_ok=True)
     selected_references = scan.track_references(archaic_references) if include_ibdmix else ()
     reference_set = set(selected_references)
-    reference_audit = Counter()
-    background = modern_Background(modern_architecture_paths(modern, "global"), minimum)
-    # Supported observed/expected/denominator, then unsupported obs/denominator.
+    from concurrent.futures import ProcessPoolExecutor
+    from primary_counts import workers_for
+    global_paths = modern_architecture_paths(modern, "global", prefer_shards=True)
+    exposure_paths = modern_architecture_paths(modern, "exposure", prefer_shards=True)
+    background = modern_Background(global_paths, minimum)
     blocks = defaultdict(lambda: defaultdict(lambda: np.zeros(5)))
-    outside = Counter()
-    for path in modern_architecture_paths(modern, "exposure"):
-        for r in modern_rows(path):
-            if r["population_mode"] != "all" or r["threshold"] not in {"5", "10"}:
-                continue
-            c = canonical_chrom(r["chrom"])
-            if c not in MODERN_AUTOSOMES:
-                continue
-            reference = modern_archaic_label_reference(r["label"])
-            if reference is not None:
-                selected = reference in reference_set
-                reference_audit[(r["label"], reference, selected)] += 1
-                if not selected:
-                    continue
-            key = r["label"], int(r["threshold"]), r["sensitivity"]
-            n, m = int(r["n_sites"]), int(r["n_multi"])
-            if r["block_id"] == "outside_partition":
-                outside[key] += n
-                continue
-            v = blocks[key][c + ":" + r["block_id"]]
-            rate = background.rate(c, background.key(r))
-            if rate is None:
-                v[3:] += [m, n]
-            else:
-                v[:3] += [m, n * rate, n]
-    results = []
-    for key, vals in sorted(blocks.items()):
-        o, e, n, removed_o, removed_n = np.sum(list(vals.values()), axis=0)
-        supported = n / (n + removed_n) if n + removed_n else 0.
-        usable = {b: v[:2] for b, v in vals.items() if v[2] > 0}
-        low, high, p = scan.bootstrap_statistics(usable, bootstrap, seed) if e > 0 else (None, None, None)
-        status = "complete" if supported >= coverage and len(usable) >= 20 and e > 0 else "low_support_or_few_blocks"
-        results.append(dict(label=key[0], threshold=key[1], sensitivity=key[2],
-                            observed_multi=o, expected_multi=e, oe=o/e if e else None,
-                            ci_low=low, ci_high=high, bootstrap_p=p, fdr=None,
-                            supported_sites=int(n), excluded_sites=int(removed_n), excluded_multi=int(removed_o),
-                            supported_fraction=supported, block_count=len(usable),
-                            outside_partition_sites=outside[key], status=status))
+    outside, reference_audit = Counter(), Counter()
+    workers = workers_for(len(exposure_paths))
+    context = (dict(background.total), dict(background.counts), minimum, selected_references)
+    print(f"[summary parallel] workers={workers}; exposure_files={len(exposure_paths)}", flush=True)
+    with ProcessPoolExecutor(max_workers=workers, initializer=modern_summary_initialize, initargs=context) as pool:
+        # map preserves source order, including block insertion order used by the
+        # seeded bootstrap. Each worker returns only reduced block statistics.
+        for partial, counts, audit in pool.map(modern_summary_exposure, exposure_paths):
+            for key, values in partial.items():
+                for block, value in values.items():
+                    blocks[key][block] += value
+            outside.update(counts)
+            reference_audit.update(audit)
+        print(f"[summary reduction complete] bootstrap_groups={len(blocks)}", flush=True)
+        tasks = [(key, dict(vals), outside[key], coverage, bootstrap, seed)
+                 for key, vals in sorted(blocks.items())]
+        results = list(pool.map(modern_summary_result, tasks))
     tested = [r for r in results if r["status"] == "complete" and r["bootstrap_p"] is not None]
     for r, q in zip(tested, scan.bh_fdr([r["bootstrap_p"] for r in tested])):
         r["fdr"] = q
@@ -4979,7 +5022,7 @@ def modern_files(modern, kind, mask_overrides=None):
     modern = Path(modern)
     sidecars = [modern / name for name in ("relocation.json", "adoption_receipt.json", "input_locations.json") if (modern/name).is_file()]
     run_path = modern / "run.json"
-    if kind == "primary":
+    if kind in {"primary", "summary"}:
         inputs = ([run_path] if run_path.is_file() else []) + sidecars
         for counter in ("global", "exposure"):
             selected = modern_architecture_paths(modern, counter, prefer_shards=True)
@@ -5099,7 +5142,7 @@ def plan(args, paths, names):
     commands["summary"] = Stage("summary", [py, str(SOURCE / 'herv.py'),'modern',"summary", "--modern-dir", str(modern),
         "--out", str(out / "summary"), "--bootstrap", str(args.bootstrap), "--seed", str(args.seed), "--min-training-sites", str(args.min_training_sites), "--min-support", str(args.min_support),
         "--archaic-references", args.archaic_references, "--ibdmix", ibdmix],
-        modern_files(modern, "summary") if "summary" in names else [], out / "summary", ('herv.py', "scan.py", "scan_store.py", "0.common.py"), ("numpy", "scipy", "matplotlib"), manifest="summary_manifest.json")
+        modern_files(modern, "summary") if "summary" in names else [], out / "summary", ('herv.py', "primary_counts.py", "scan.py", "scan_store.py", "0.common.py"), ("numpy", "scipy", "matplotlib"), manifest="summary_manifest.json")
     if "archaic" in names:
         datasets = archaic_discover(args.archaic_root, args.archaic_datasets, args.archaic_module, args.archaic_chromosomes,
                             args.archaic_references, getattr(args, 'archaic_source_build', 'auto'))
@@ -5243,9 +5286,18 @@ def availability(stage):
     return dict(missing_inputs=list(dict.fromkeys(missing)), missing_packages=packages, missing_programs=programs)
 
 
+def source_state(path):
+    """Hash small source files; synchronization timestamps are not code changes."""
+    result = content_identity(path, full=True)
+    result.pop("mtime_ns", None)
+    if "sha256" in result:
+        result["verification"] = "source_sha256"
+    return result
+
+
 def snapshot(stage):
     inputs = list(dict.fromkeys(stage.inputs + [SOURCE / p for p in stage.modules] + [SOURCE / p for p in ("batch_workflows.py", "analysis_integrity.py", 'pca.py', 'pca.py', "allele_measurement.py", 'chronology.py', "allele_measurement.py", 'herv.py')]))
-    return dict(schema=VERSION, command=stage.command, inputs=[state(p) for p in inputs])
+    return dict(schema=VERSION, command=stage.command, inputs=[source_state(p) if Path(p).resolve().is_relative_to(SOURCE) else state(p) for p in inputs])
 
 
 def snapshot_changes(before, after):
