@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+usage() {
+    cat <<'HELP'
+BRICS: block risk and individual count scoring on a shared LD map.
+
+Usage:
+  ./brics.sh run|prepare [options]
+  ./brics.sh predict|match [options]
+
+Modules:
+  prepare                         Build the target cohort and single-GWAS block matrix (optional).
+  run                             Build dependencies, fit the primary models and evaluate twin support.
+  predict                         Apply a frozen regional/stack model; see predict --help.
+  match                           Count TRAIN donors for new profiles; see match --help.
+  Weights                         Generate discovery posteriors with ./2.csx.sh run.
+  Publication                     Generate per-trait figures and workbooks with ./brics.paper.sh run.
+
+Methods (--method CSV):
+  single.blocks, single.stack     Independent PRS-CS block matrix, global/elastic-net/ridge and stack.
+  twins, abm                      Family-excluded donor counts, matched predictions and error forecasts.
+  csx.score, csx, disco           Four-panel scoring, genome-wide CSx benchmark and DiscoDivas.
+  block.glmnet                    Regional elastic net on ancestry channels.
+  block.glmnet.disco              Regional elastic net with individual DiscoDivas ancestry weights.
+  block.glmnet.constant           Compare individual gates with a constant-gate model.
+  blocknet.disco, block.stack     Regional neural model and calibration-set ensemble.
+  universal.auto, universal.fixed Auto/fixed-phi META block and matched global models.
+  block.lightgbm                  Regional boosting sensitivity analysis.
+  blocknet.disco.global           Global-input neural comparison.
+  direct.linear, direct.regional_ridge, direct.global_mlp, direct.blocknet
+                                  Direct-model sensitivity comparisons.
+  cohort, all                     Prepare the roster, or request every applicable method.
+  Default                         single.stack and abm (includes twins); with four joint panels also
+                                  block.stack, block.glmnet.constant and universal.auto, with dependencies.
+
+Inputs and outputs:
+  Weights                         <dir-weights>/<trait>/weights/manifest.tsv from 2.csx.sh.
+  Target                          GRCh38 PGEN/PVAR/PSAM, phenotype, covariates, family data, uni.bed.
+                                  Four-panel fits also use the projected PCs and ancestry assignments.
+  Analysis                        <analysis-root>/main/<trait>/<method>/ ; methods.tsv and index.html
+                                  in main/; submission scripts and logs in jobs/ and logs/.
+
+Options for run and prepare:
+  --traits CSV                    Trait names [discover published weight catalogs].
+  --method CSV                    Select methods and include their dependencies [primary set above].
+  --dir-weights DIR               Posterior root [DIR_GWAS/4brics/csx_weights or inputs.weights_dir].
+  --analysis-root DIR             BRICS fit and paper root [ANALYSIS_ROOT/brics or config].
+  --config FILE                   Paths, outcome definitions and model settings [config/brics.yml].
+  --grch 38                       Target genome build [38].
+  --submit auto|local|hpc         Select local execution or LSF [auto].
+  --queue NAME                    LSF CPU queue [shared HPC_CPU_QUEUE or 33].
+  --cores N                       Per-job CPU budget [shared workflow default].
+  --wait TRUE|FALSE               Wait for submitted LSF jobs [FALSE].
+  --replace TRUE|FALSE            Refit stages or reuse matching completed fits [FALSE].
+  --plan-only                     Write the plan without running or submitting it.
+  -h, --help                      Show this help.
+
+Examples:
+  ./brics.sh run --traits height,ldl,t2dm --wait TRUE
+  ./brics.sh run --traits ad --method single.stack,abm --plan-only
+  ./brics.sh prepare --traits ldl --grch 38
+  ./brics.sh run --traits ldl --dir-weights data/gwas/4brics/csx_weights --method block.stack
+  ./brics.paper.sh run --traits height,ldl,t2dm
+HELP
+}
+case "${1:-}" in ""|help) usage;exit 0;; esac
+for arg in "$@"; do
+    case "$arg" in
+      -h|--help)
+        case "$1" in
+          predict) cat <<'HELP'
+BRICS predict: apply a frozen model to a new block-score matrix.
+
+Usage:
+  ./brics.sh predict --model FILE --blocks DIR --covariates FILE --out FILE
+
+Options:
+  --model FILE                    Fitted single.stack/stack.joblib or regional model.joblib.
+  --blocks DIR                    Matching scores.npy, ids.tsv, features.tsv and weight_spec.json.
+  --covariates FILE               TSV with id, age and the same sex coding used for fitting.
+  --out FILE                      Output predictions (.tsv or .tsv.gz).
+  -h, --help                      Show this help.
+HELP
+            ;;
+          match) cat <<'HELP'
+BRICS match: find support for new profiles in a fitted TRAIN donor reference.
+
+Usage:
+  ./brics.sh match --reference DIR --blocks DIR --families FILE --out FILE [options]
+
+Options:
+  --reference DIR                 Completed twins/ directory.
+  --reference-blocks DIR          Original single.blocks/ directory if it has moved.
+  --blocks DIR                    Query scores.npy, ids.tsv, features.tsv and weight_spec.json.
+  --families FILE                 TSV with query id, group_id and ancestry. Use shared family IDs.
+  --out FILE                      Per-person support and matched-donor output.
+  -h, --help                      Show this help.
+HELP
+            ;;
+          *) usage;;
+        esac
+        exit 0;;
+    esac
+done
+exec bash "$root/f/run_entry.sh" brics "$@"

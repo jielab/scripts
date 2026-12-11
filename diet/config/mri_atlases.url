@@ -1,0 +1,21 @@
+# DOSE MRI references. Run aria2c -c -d "$atlas/downloads" -i config/mri_atlases.url
+
+https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/noarch/fsl-data_atlases-2103.0-0.tar.bz2
+  out=fsl-data_atlases-2103.0-0.tar.bz2
+  checksum=sha-256=3ac89f5f67de84054e1e576c9ad5f7ef6f562cef7b2504a3fa992c079cf72f8c
+
+https://fsl.fmrib.ox.ac.uk/fsldownloads/fslconda/public/noarch/fsl-data_standard-2208.0-0.tar.bz2
+  out=fsl-data_standard-2208.0-0.tar.bz2
+  checksum=sha-256=2faefb4d366b6427cbf4e5c3e54c63c040ec9bcfe11b1f10848f89a1571b828a
+
+https://fsl.fmrib.ox.ac.uk/fsl/docs/diffusion/data/autoPtx_0_1_1.tgz
+  out=autoPtx_0_1_1.tgz
+  checksum=sha-256=6298510f29a9aecb0be97618ffd7a342b33aaa08afe846f8acc5d0e1d3b61594
+
+https://www.fmrib.ox.ac.uk/ukbiobank/group_means/ukb/TractsSummed_Tracts1-27.nii.gz
+  out=TractsSummed_Tracts1-27.nii.gz
+  checksum=sha-256=b46dd2812a428cd0e0bcc6e1ddbaadf8e2eb60e355866db0089fcf5f69ecab9f
+
+https://www.fmrib.ox.ac.uk/ukbiobank/group_means/ukb/T1_T2FLAIR_fMRI.nii.gz
+  out=T1_T2FLAIR_fMRI.nii.gz
+  checksum=sha-256=0a1f5c36f230bef1552a44a9a56c45e3f174d5c3b99e0a3b130672026ec6a4f3

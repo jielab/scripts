@@ -1,0 +1,10 @@
+{
+  "version": "ICD10_REF_mask_v1",
+  "description": "Fixed-horizon clinical and molecular risk benchmarks",
+  "methods": [
+    "clinical",
+    "glmnet",
+    "lightgbm"
+  ],
+  "overrides": {}
+}

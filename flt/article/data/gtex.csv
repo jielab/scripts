@@ -1,0 +1,5 @@
+tissue,gene,variant,effect_allele,other_allele,nes,p,n,query
+Cerebral cortex,NEGR1,rs1620977,G,A,-0.06763602486972377,0.03674752357168851,205,dynamic
+Cerebellum,RPL31P12,rs1620977,G,A,0.541264,2.6168e-7,,significant pairs
+Cerebellar hemisphere,RPL31P12,rs1620977,G,A,0.496825,2.83636e-5,,significant pairs
+Oesophageal muscularis,NEGR1,rs1620977,G,A,-0.131878,0.000232013,,significant pairs

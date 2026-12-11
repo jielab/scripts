@@ -1,0 +1,14 @@
+id	label	family	type	panel	cohort	overlap_protocol	study_n	measure	positive	independent_key	release_id
+anxiety	Anxiety disorders	anxiety	binary	primary	anxiety						anxiety_2026
+bald0	Hair loss (bald0)	hair-loss	binary	extended							bald0
+bmi	Body mass index	adiposity	continuous	extended							bmi
+edu	Educational attainment	education	continuous	primary		EA4	765283	edu	high		edu
+mdd	Major depressive disorder	depression	binary	primary	depression						mdd_2025
+dementia	All-cause dementia	dementia	binary	primary	acd						dementia_r13
+sleep	Sleep disorders	sleep	binary	primary	sleep_disorder						sleep_disorder_r13
+ad	Alzheimer disease	dementia	binary	extended							ad
+ces	Cardioembolic stroke (EUR)	cardioembolic	binary	extended							ces_eur
+stroke	Stroke (EUR)	stroke	binary	extended							stroke_eur
+svs	Small-vessel stroke (EUR)	small-vessel	binary	extended							svs_eur
+depression	Depression (depression GWAS)	depression	binary	extended							depression
+ra	Rheumatoid arthritis	rheumatoid-arthritis	binary	extended							ra

@@ -1,0 +1,2 @@
+key	release	PMID	phenotype	N	YGB_included	23andMe_included	EA4_YGB_N	EA4_other_N	provenance	source
+brain/edu	EA4 additive excluding 23andMe	35361970	Standardized years of schooling	765283	yes	no	441121	324162	Release confirmed by investigator	https://doi.org/10.1038/s41588-022-01016-z
