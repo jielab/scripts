@@ -226,6 +226,7 @@ PY
 			if [[ -z $REF_FASTA || ! -s $REF_FASTA ]]; then
 				die "use --ygb-ref-fasta with a build-matched GRCh37 FASTA"
 			fi
+			[[ -s $REF_FASTA.fai ]] || die "missing $REF_FASTA.fai (samtools faidx)"
 			ODIR=${YGB_VCF_OUT:-$OUT/hap_vcf}
 			mkdir -p "$ODIR"
 			exec 8>"$ODIR/.prepare.lock"
@@ -255,12 +256,20 @@ PY
 				rm -f "$final.complete.json"
 				p="$stage/chr$c"
 				cmd=(plink2 --threads "$THREADS" --memory "${GU_PREP_MEMORY_MB:-2048}" --bgen "$b" ref-unknown --sample "$s" --oxford-single-chr "$c" --keep "$keep_tmp" --snps-only just-acgt --max-alleles 2)
-				if [[ -n $REF_FASTA && -s $REF_FASTA ]]; then cmd+=(--fa "$REF_FASTA" --ref-from-fa); fi
+				if awk -v c="chr$c" '$1==c{ok=1} END{exit !ok}' "$REF_FASTA.fai"; then
+					output_chr=chrMT
+				elif awk -v c="$c" '$1==c{ok=1} END{exit !ok}' "$REF_FASTA.fai"; then
+					output_chr=MT
+				else
+					die "Missing chromosome $c in $REF_FASTA"
+				fi
+				cmd+=(--fa "$REF_FASTA" --ref-from-fa force --output-chr "$output_chr")
 				cmd+=(--export vcf bgz id-paste=iid --out "$p")
 				printf 'Running:' >&2
 				printf ' %q' "${cmd[@]}" >&2
 				echo >&2
 				"${cmd[@]}"
+				bcftools norm -N -f "$REF_FASTA" -c e -Ou -o /dev/null "$p.vcf.gz" || die "REF check failed on chr$c"
 				tabix -f -p vcf "$p.vcf.gz"
 				observed=$(bcftools query -l "$p.vcf.gz" | wc -l)
 				[[ $observed -eq $expected ]] || die "chr$c VCF sample count $observed != requested $expected; inspect PLINK keep/sample IDs"
@@ -386,7 +395,7 @@ USAGE
 		echo "ERROR: missing $x" >&2
 		exit 1
 	}; done
-	bcftools view -h "$REF" | grep -q '^##INFO=<ID=AA,' || {
+	bcftools view -h "$REF" | grep '^##INFO=<ID=AA,' >/dev/null || {
 		echo "ERROR: reference VCF lacks INFO/AA: $REF" >&2
 		exit 1
 	}
@@ -403,12 +412,26 @@ USAGE
 	trap 'exit 129' HUP
 
 	AA=$TMP/aa.tsv
+	# Normalize contig aliases to the target, but require exact forward REF + ALT.
+	tabix -l "$IN" > "$TMP/contigs"
+	[[ -s $TMP/contigs ]] || { echo "ERROR: indexed target VCF has no contigs" >&2; exit 1; }
 	bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AA\n' "$REF" |
-		awk 'BEGIN{FS=OFS="\t"}
+		awk -v names="$TMP/contigs" '
+function key(c){sub(/^chr/,"",c);return (c=="M" ? "MT" : c)}
+BEGIN{
+  FS=OFS="\t"
+  while ((getline label < names)>0) {
+    k=key(label)
+    if (k in target && target[k]!=label) {print "Ambiguous target contigs for " k > "/dev/stderr";exit 2}
+    target[k]=label
+  }
+  close(names)
+}
 {
+  k=key($1);if(!(k in target))next
   aa=toupper($5); sub(/\|.*/,"",aa); sub(/,.*/,"",aa)
   ref=toupper($3); alt=toupper($4)
-  if(aa~/^[ACGT]$/ && (aa==ref || aa==alt)) print $1,$2,$3,$4,aa
+  if(aa~/^[ACGT]$/ && (aa==ref || aa==alt)) print target[k],$2,ref,alt,aa
 }' >"$AA"
 	[[ -s $AA ]] || {
 		echo "ERROR: no usable INFO/AA records in $REF" >&2

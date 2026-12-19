@@ -126,9 +126,11 @@ def build(entry, argv):
         module = modules[0] if modules else "all"
     else:
         module = argv[0] if argv and not argv[0].startswith("-") else ""
-    allowed = {"format.sh": {"format", "thin", "magma", "liftover", "cis", "lead", "mplot", "h2", "pgs", "all"},
+    allowed = {"format.sh": {"make-raf", "format", "thin", "magma", "liftover", "cis", "lead", "mplot", "h2", "pgs", "all"},
                "gwas.sh": {"sparseGRM", "acount", "regenie", "run_plink2", "run_saige", "prep_gwas", "account", "prep_regenie", "filter_variants", "run_regenie"},
                "compare.sh": {"compare", "ldsc", "shiny"}}
+    if "make-raf" in module.split(",") and module != "make-raf":
+        raise ValueError("Run make-raf separately")
     if not module or set(module.split(",")) - allowed[entry] or (entry != "format.sh" and "," in module):
         raise ValueError(f"Invalid {entry} module: {module}")
     if entry == "gwas.sh":
@@ -221,7 +223,7 @@ def build(entry, argv):
         worker_args = set_option(worker_args, "--foreground", "TRUE")
     if entry == "compare.sh" and module == "ldsc":
         worker_args = set_option(worker_args, "--run", "TRUE")
-    keep = {"DIR_WORK", "DIR_DATA", "DIR_SCRATCH", "DIR_SOFTWARE", "DATE_SCRATCH", "SHARED_PYTHON",
+    keep = {"IMP_FASTA37", "IMP_FASTA38", "CXX", "DIR_WORK", "DIR_DATA", "DIR_SCRATCH", "DIR_SOFTWARE", "DATE_SCRATCH", "SHARED_PYTHON",
             "WORKFLOW_PYTHON", "PATH", "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "CONDA_EXE", "LD_LIBRARY_PATH",
             "R_LIBS", "R_LIBS_USER", "R_LIBS_SITE", "SAIGE_ENV_DIR", "CHECK_GRCH_SNP_LIST", "PYTHONPATH", "PGS_PLINK_MEMORY_MB"}
     env = {k: v for k, v in os.environ.items() if k in keep or k.startswith("GWAS_")}

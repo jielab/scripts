@@ -1,482 +1,233 @@
 #!/usr/bin/env python3
+"""Fill rsIDs/coordinates using a local map and optionally audit both alleles against FASTA.
+
+Map records can be a PheWeb TSV, a dbSNP VCF, a PLINK PVAR or a directory
+of chr*.pvar[.zst] files. REF/ALT order never constrains rsID lookup.
+A FASTA alone annotates sequences, never infers rsIDs.
+"""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing, contextmanager, nullcontext
+import gzip
+from itertools import chain
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from ref_alleles import IndexedFasta, assign_pair
 
 
-# 🚩 Imports, paths, and shared inputs
-import argparse, gzip
-from typing import IO, Dict, Tuple, Set, Optional, List, DefaultDict
-from collections import defaultdict
+@contextmanager
+def stream(path, mode="rt"):
+    if path.suffix == ".zst" and mode == "rt":
+        with subprocess.Popen(["plink2", "--zst-decompress", path], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                yield proc.stdout
+            finally:
+                proc.stdout.close()
+            if proc.wait():
+                raise ValueError(f"Cannot decompress {path}")
+        return
+    opener = gzip.open if path.suffix in (".gz", ".bgz", ".bgzf") else open
+    with opener(path, mode, encoding="utf-8") as fh:
+        yield fh
 
 
-# 🚩 basic utils
-CHROM_ALIASES = {"23": "X", "24": "Y", "25": "MT", "M": "MT"}
-NA_STR = "NA"
+def norm_chr(ch, plink=False):
+    ch = ch.strip().upper().removeprefix("CHR")
+    if ch.isdecimal():
+        ch = str(int(ch))
+    return {"23":"X", "24":"Y", "25":"X" if plink else "MT", "26":"MT", "M":"MT",
+            "XY":"X", "PAR1":"X", "PAR2":"X"}.get(ch, ch)
 
 
-def open_any(path: str, mode: str = "rt", encoding: Optional[str] = "utf-8") -> IO:
-	"""Open plain or .gz file in text or binary mode."""
-	if path.endswith(".gz"):
-		if "b" in mode:
-			return gzip.open(path, mode)
-		return gzip.open(path, mode, encoding=encoding)
-	else:
-		return open(path, mode, encoding=None if "b" in mode else encoding)
+def allele_set(*fields):
+    return {x.strip().upper() for f in fields for x in f.split(",") if x.strip() not in ("", ".")}
 
 
-def norm_sep(s: str) -> str:
-	"""Allow bash-like $'\\t' escaping in --sep."""
-	return eval(repr(s).replace("\\\\", "\\"))
+def alleles_match_subset(input_ref, input_alt, db_ref, db_alt_multi):
+    pair = allele_set(input_ref, input_alt)
+    return len(pair) >= 2 and pair <= allele_set(db_ref, db_alt_multi)
 
 
-def detect_sep(first_line: str) -> str:
-	"""Auto-detect dbSNP delimiter (tab, comma, else whitespace)."""
-	if "\t" in first_line:
-		return "\t"
-	if "," in first_line:
-		return ","
-	return " "  # whitespace
+def database_files(path):
+    if path.is_dir():
+        paths = sorted(p for p in path.glob("chr*.pvar*") if p.name.endswith((".pvar", ".pvar.zst", ".pvar.gz")))
+        if not paths:
+            raise ValueError(f"No chr*.pvar[.zst/.gz] under {path}")
+        return paths
+    return [path]
 
 
-def split_with_sep(line: str, sep: str) -> List[str]:
-	if sep == " ":
-		return line.rstrip("\n").split()
-	return line.rstrip("\n").split(sep)
+def db_rows(path, wanted_ids, wanted_sites):
+    """Stream a map, keeping only records relevant to this input."""
+    plink = ".pvar" in path.name
+    with stream(path) as data:
+        lines = (ln.rstrip("\r\n") for ln in data if ln.strip() and not ln.startswith("##"))
+        first = next(lines, None)
+        if first is None:
+            return
+        sep = "\t" if "\t" in first else (None if len(first.split()) >= 3 else ",")
+        header = [x.strip().upper().lstrip("#") for x in first.split(sep)]
+        if any(k in header for k in ("CHR","CHROM","CHROMOSOME")):
+            def index(*keys):
+                return next((header.index(k) for k in keys if k in header), None)
+            ci, pi, si, ri, ai = (index("CHROM","CHR","CHROMOSOME"), index("POS","BP","POSITION"),
+                                  index("SNP","ID","RSID","RSIDS"), index("REF"), index("ALT"))
+            if None in (ci, pi, si):
+                raise ValueError(f"Unrecognized chromosome/position/ID columns in {path}")
+        else:
+            ci, pi, si, ri, ai = 0, 1, 2, 3, 4
+            lines = chain([first], lines)
+        for line in lines:
+            fields = line.split(sep, max(i for i in (ci,pi,si,ri,ai) if i is not None)+1)
+            if max(ci,pi,si) >= len(fields):
+                raise ValueError(f"Malformed record in {path}: {line[:120]}")
+            try:
+                pos = int(fields[pi])
+            except ValueError:
+                continue
+            if pos < 1:
+                continue
+            site = norm_chr(fields[ci], plink), pos
+            if not wanted_ids and site not in wanted_sites:
+                continue
+            for snp in re.split("[;,]", fields[si]):
+                if (snp in wanted_ids or site in wanted_sites) and re.fullmatch("rs[0-9]+", snp):
+                    ref = fields[ri] if ri is not None and ri < len(fields) else ""
+                    alt = fields[ai] if ai is not None and ai < len(fields) else ""
+                    yield snp, site, ref, alt
 
 
-def norm_chr(ch: str) -> str:
-	"""Normalize chromosome notation: strip 'chr', map 23/24/25/M."""
-	if ch.lower().startswith("chr"):
-		ch = ch[3:]
-	ch = ch.strip()
-	if ch in CHROM_ALIASES:
-		ch = CHROM_ALIASES[ch]
-	return ch
-
-
-# 🚩 input & db key collection
-def find_col_index(header_cols: List[str], target_name: Optional[str]) -> Optional[int]:
-	"""Return exact index of target_name in header (case sensitive as given)."""
-	if not target_name:
-		return None
-	try:
-		return header_cols.index(target_name)
-	except ValueError:
-		return None
-
-
-def collect_rsids(in_path: str, sep: str, idx_snp: Optional[int]) -> Set[str]:
-	rsids: Set[str] = set()
-	if idx_snp is None:
-		return rsids
-	with open_any(in_path, "rt") as f:
-		_ = f.readline()
-		for line in f:
-			if not line.strip():
-				continue
-			arr = split_with_sep(line, sep)
-			if idx_snp < len(arr):
-				v = arr[idx_snp]
-				if v and v.upper() != NA_STR:
-					rsids.add(v)
-	return rsids
-
-
-def collect_poskeys(in_path: str, sep: str, idx_chr: Optional[int], idx_pos: Optional[int]) -> Set[Tuple[str, int]]:
-	pos_keys: Set[Tuple[str, int]] = set()
-	if idx_chr is None or idx_pos is None:
-		return pos_keys
-	with open_any(in_path, "rt") as f:
-		_ = f.readline()
-		for line in f:
-			if not line.strip():
-				continue
-			arr = split_with_sep(line, sep)
-			if idx_chr < len(arr) and idx_pos < len(arr):
-				ch = arr[idx_chr]
-				po = arr[idx_pos]
-				if ch and po and po.upper() != NA_STR:
-					chn = norm_chr(ch)
-					try:
-						p = int(po)
-					except:
-						continue
-					pos_keys.add((chn, p))
-	return pos_keys
-
-
-# 🚩 dbSNP parsing (headerless or header)
-def guess_db_indices_from_first_row(first_row: str, db_sep: str) -> Dict[str, int]:
-	"""
-	Headerless db: assume CHR POS SNP [REF] [ALT]
-	"""
-	cols = split_with_sep(first_row, db_sep)
-	idx: Dict[str, int] = {}
-	if len(cols) >= 3:
-		idx["CHR"] = 0
-		idx["POS"] = 1
-		idx["SNP"] = 2
-		if len(cols) >= 4:
-			idx["REF"] = 3
-		if len(cols) >= 5:
-			idx["ALT"] = 4
-	return idx
-
-
-def parse_db_header(header_line: str, db_sep: str) -> Dict[str, int]:
-	"""
-	Very permissive: accept any casing; match by equality on upper-cased tokens.
-	Expected keys: CHR, POS, SNP; optional REF, ALT.
-	"""
-	cols = [c.strip() for c in split_with_sep(header_line, db_sep)]
-	up = [c.upper() for c in cols]
-	idx: Dict[str, int] = {}
-	for key in ["CHR", "POS", "SNP", "REF", "ALT"]:
-		if key in up:
-			idx[key] = up.index(key)
-	return idx
-
-
-def scan_db_for_matches(
-	db_path: str, rsids: Set[str], pos_keys: Set[Tuple[str, int]]
-) -> Tuple[DefaultDict[str, List[Tuple[str, int, str, str]]], DefaultDict[Tuple[str, int], List[Tuple[str, str, str]]]]:
-	"""
-	Build:
-	  rsid2pos_multi: rsid -> [(chr,pos,ref,alt), ...]
-	  pos2rsid_multi: (chr,pos) -> [(snp,ref,alt), ...]
-	Only store entries for keys present in input to bound memory.
-	"""
-	rsid2pos_multi: DefaultDict[str, List[Tuple[str, int, str, str]]] = defaultdict(list)
-	pos2rsid_multi: DefaultDict[Tuple[str, int], List[Tuple[str, str, str]]] = defaultdict(list)
-
-	with open_any(db_path, "rt") as f:
-		first = f.readline().rstrip("\n")
-		db_sep = detect_sep(first)
-
-		# Try headered parse first
-		idx = parse_db_header(first, db_sep)
-		feed_first_data = False
-		if not (("CHR" in idx) and ("POS" in idx) and ("SNP" in idx)):
-			# treat first line as data; headerless order CHR POS SNP [REF] [ALT]
-			idx = guess_db_indices_from_first_row(first, db_sep)
-			if ("CHR" in idx) and ("POS" in idx) and ("SNP" in idx):
-				feed_first_data = True
-			else:
-				tokens = split_with_sep(first, db_sep)
-				raise ValueError(
-					"dbSNP columns cannot be recognized (neither header nor headerless CHR POS SNP ...). "
-					f"Detected sep: {repr(db_sep)}; first line tokens: {tokens}"
-				)
-
-		iCHR = idx["CHR"]
-		iPOS = idx["POS"]
-		iSNP = idx["SNP"]
-		iREF = idx.get("REF", None)
-		iALT = idx.get("ALT", None)
-
-		def handle_row(arr: List[str]):
-			if max(iCHR, iPOS, iSNP) >= len(arr):
-				return
-			ch = norm_chr(arr[iCHR])
-			try:
-				po = int(arr[iPOS])
-			except:
-				return
-			snp = arr[iSNP]
-			ref = arr[iREF] if iREF is not None and iREF < len(arr) else NA_STR
-			alt = arr[iALT] if iALT is not None and iALT < len(arr) else NA_STR
-
-			if rsids and snp in rsids:
-				rsid2pos_multi[snp].append((ch, po, ref, alt))
-			if pos_keys:
-				key = (ch, po)
-				if key in pos_keys:
-					pos2rsid_multi[key].append((snp, ref, alt))
-
-		if feed_first_data:
-			handle_row(split_with_sep(first, db_sep))
-		for line in f:
-			if not line.strip():
-				continue
-			arr = split_with_sep(line, db_sep)
-			handle_row(arr)
-
-	return rsid2pos_multi, pos2rsid_multi
-
-
-# 🚩 allele logic
-def parse_db_alt_to_set(db_ref: str, db_alt_multi: str) -> Set[str]:
-	s = {db_ref.upper()} if db_ref else set()
-	if db_alt_multi:
-		s |= {x.strip().upper() for x in db_alt_multi.split(",") if x.strip() != ""}
-	return s
-
-
-def alleles_match_subset(input_ref: str, input_alt: str, db_ref: str, db_alt_multi: str) -> bool:
-	"""
-	True iff BOTH input alleles are present among db allele choices.
-	Unordered, case-insensitive. Supports multi-allelic ALT like 'A,G'.
-	"""
-	if not input_ref or not input_alt:
-		return False
-	inp = {input_ref.upper(), input_alt.upper()}
-	dbset = parse_db_alt_to_set(db_ref, db_alt_multi)
-	return inp.issubset(dbset)
-
-
-# 🚩 writer
-def write_output(
-	in_path: str,
-	out_path: str,
-	sep: str,
-	# exact input column indices for user's names
-	idx_snp: Optional[int],
-	idx_chr: Optional[int],
-	idx_pos: Optional[int],
-	idx_ref: Optional[int],
-	idx_alt: Optional[int],
-	# db maps
-	rsid2pos_multi: DefaultDict[str, List[Tuple[str, int, str, str]]],
-	pos2rsid_multi: DefaultDict[Tuple[str, int], List[Tuple[str, str, str]]],
-	# desired output names (exactly as user specified)
-	out_snp_name: str,
-	out_chr_name: str,
-	out_pos_name: str,
-	# whether we need to add these columns
-	need_add_snp: bool,
-	need_add_chr: bool,
-	need_add_pos: bool,
-	# enforce allele if both provided and present
-	enforce_allele: bool,
-) -> None:
-
-	with open_any(in_path, "rt") as fin, open_any(out_path, "wt") as fout:
-		header = split_with_sep(next(fin), sep)
-		new_header = header[:]
-
-		# Ensure arg-named columns exist in OUTPUT header; append if missing
-		if need_add_snp and out_snp_name not in header:
-			new_header.append(out_snp_name)
-		if need_add_chr and out_chr_name not in header:
-			new_header.append(out_chr_name)
-		if need_add_pos and out_pos_name not in header:
-			new_header.append(out_pos_name)
-
-		fout.write(sep.join(new_header) + "\n")
-
-		for line in fin:
-			if not line.strip():
-				continue
-			arr = split_with_sep(line, sep)
-			out_arr = arr[:]
-
-			# cache lookups per row to avoid double work
-			derived_chr = None
-			derived_pos = None
-			derived_snp = None
-
-			# If CHR/POS are needed and user-named columns do not exist, try SNP->POS.
-			if (need_add_chr or need_add_pos) and (out_chr_name not in header or out_pos_name not in header):
-				if idx_snp is not None and idx_snp < len(arr):
-					snpval = arr[idx_snp]
-					if snpval and snpval.upper() != NA_STR:
-						candidates = rsid2pos_multi.get(snpval, [])
-						if candidates:
-							if (
-								enforce_allele
-								and idx_ref is not None
-								and idx_alt is not None
-								and idx_ref < len(arr)
-								and idx_alt < len(arr)
-							):
-								a_ref = arr[idx_ref]
-								a_alt = arr[idx_alt]
-								for c_ch, c_po, c_ref, c_alt in candidates:
-									if alleles_match_subset(a_ref, a_alt, c_ref, c_alt):
-										derived_chr, derived_pos = c_ch, c_po
-										break
-							if (derived_chr is None or derived_pos is None) and not enforce_allele:
-								# Fall back only when allele matching was not requested.
-								c_ch, c_po, _, _ = candidates[0]
-								derived_chr, derived_pos = c_ch, c_po
-
-			# If SNP is needed and no user-named SNP column exists, try POS->SNP.
-			if need_add_snp and out_snp_name not in header:
-				if idx_chr is not None and idx_pos is not None and idx_chr < len(arr) and idx_pos < len(arr):
-					ch_val = arr[idx_chr]
-					po_val = arr[idx_pos]
-				else:
-					ch_val = None
-					po_val = None
-
-				# If we computed derived CHR/POS above, use them
-				if ch_val is None or po_val is None or not ch_val or not po_val or po_val.upper() == NA_STR:
-					if derived_chr is not None and derived_pos is not None:
-						ch_val, po_val = derived_chr, str(derived_pos)
-
-				snp_out = NA_STR
-				if ch_val and po_val and po_val.upper() != NA_STR:
-					chn = norm_chr(ch_val)
-					try:
-						p = int(po_val)
-						candidates = pos2rsid_multi.get((chn, p), [])
-						if candidates:
-							if (
-								enforce_allele
-								and idx_ref is not None
-								and idx_alt is not None
-								and idx_ref < len(arr)
-								and idx_alt < len(arr)
-							):
-								a_ref = arr[idx_ref]
-								a_alt = arr[idx_alt]
-								for c_snp, c_ref, c_alt in candidates:
-									if alleles_match_subset(a_ref, a_alt, c_ref, c_alt):
-										snp_out = c_snp
-										break
-							if snp_out == NA_STR and not enforce_allele:
-								snp_out = candidates[0][0]
-					except:
-						pass
-				derived_snp = snp_out
-
-			# Append values for the columns we added (in the same order)
-			if need_add_snp and out_snp_name not in header:
-				out_arr.append(derived_snp if derived_snp is not None else NA_STR)
-			if need_add_chr and out_chr_name not in header:
-				vchr = NA_STR
-				if idx_chr is not None and idx_chr < len(arr) and arr[idx_chr]:
-					vchr = arr[idx_chr]
-				elif derived_chr is not None:
-					vchr = derived_chr
-				out_arr.append(str(vchr))
-			if need_add_pos and out_pos_name not in header:
-				vpos = NA_STR
-				if idx_pos is not None and idx_pos < len(arr) and arr[idx_pos]:
-					vpos = arr[idx_pos]
-				elif derived_pos is not None:
-					vpos = derived_pos
-				out_arr.append(str(vpos))
-
-			fout.write(sep.join(out_arr) + "\n")
-
-
-# 🚩 main
 def main():
-	parser = argparse.ArgumentParser(
-		prog="snp_chrpos",
-		description=(
-			"Ensure OUTPUT has columns named exactly as --snp/--chr/--pos. "
-			"If any are missing, add them by mapping via dbSNP (SNP↔CHR,POS). "
-			"Alleles are enforced only when both --ref and --alt are provided and present in input."
-		),
-	)
-	parser.add_argument("-i", "--input", required=True, help="input table (gzip ok); input must HAVE a header")
-	parser.add_argument(
-		"-d", "--database", required=True, help="dbSNP (gzip ok). Headerless allowed: CHR POS SNP [REF] [ALT]"
-	)
-	parser.add_argument("-o", "--output", required=True, help="output file (gzip ok)")
-	parser.add_argument("-s", "--sep", default="\t", help="delimiter for input/output (supports $'\\t')")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-i", "--input", type=Path, required=True)
+    parser.add_argument("-o", "--output", type=Path, required=True)
+    parser.add_argument("-d", "--database", type=Path, help="Local same-build TSV/VCF/PVAR or PVAR directory")
+    parser.add_argument("--fasta", "--ref-fasta", type=Path, help="Indexed plain or BGZF FASTA, including chr-prefixed names")
+    parser.add_argument("-s", "--sep", default="\t")
+    parser.add_argument("--snp", default="SNP")
+    parser.add_argument("--chr", dest="chrom", default="CHR")
+    parser.add_argument("--pos", default="POS")
+    parser.add_argument("--ref", help="First allele column (e.g. EA)")
+    parser.add_argument("--alt", help="Second allele column (e.g. NEA)")
+    parser.add_argument("--na", default="NA")
+    a = parser.parse_args()
+    if not (a.database or a.fasta):
+        parser.error("provide --database, --fasta, or both")
+    if bool(a.ref) != bool(a.alt):
+        parser.error("supply --ref and --alt together")
+    if a.output.resolve() in [p.resolve() for p in (a.input, a.fasta, a.database) if p]:
+        parser.error("use a separate output path")
+    sep = "\t" if a.sep == r"\t" else a.sep
+    def split(line):
+        return line.rstrip("\r\n").split(None if sep == " " else sep)
+    with stream(a.input) as data:
+        header = [x.strip() for x in split(data.readline())]
+    if len(set(header)) != len(header) or not all(header):
+        parser.error("expected a header with unique column names")
+    if not (a.snp in header or {a.chrom,a.pos} <= set(header)):
+        parser.error("supply an SNP column or CHR and POS columns")
+    explicit_pair = bool(a.ref)
+    if not explicit_pair:
+        for first, second in (("EA","NEA"), ("REF","ALT"), ("A1","A2"), ("effect_allele","other_allele")):
+            if {first,second} <= set(header):
+                a.ref, a.alt = first, second
+                break
+    if (a.fasta or explicit_pair) and (a.ref not in header or a.alt not in header or a.ref == a.alt):
+        parser.error("specify two input allele columns via --ref COL --alt COL")
+    columns = header + [k for k in (a.snp,a.chrom,a.pos) if k not in header]
+    if len(set(columns)) != len(columns) or len({a.snp,a.chrom,a.pos}) != 3:
+        parser.error("SNP/CHR/POS names must be distinct")
+    si,ci,pi = [columns.index(x) for x in (a.snp,a.chrom,a.pos)]
+    if a.ref:
+        ri,ai = header.index(a.ref),header.index(a.alt)
+    missing = {"", ".", "NA", "N/A", "NAN", a.na.upper()}
 
-	# Exact OUTPUT column names to ensure
-	parser.add_argument("--snp", default="SNP", help="exact SNP column name to ensure in OUTPUT")
-	parser.add_argument("--chr", dest="chr_col", default="CHR", help="exact CHR column name to ensure in OUTPUT")
-	parser.add_argument("--pos", dest="pos_col", default="POS", help="exact POS column name to ensure in OUTPUT")
+    def rows():
+        with stream(a.input) as data:
+            next(data)
+            for number, line in enumerate(data, 2):
+                if not line.strip():
+                    continue
+                row = split(line)
+                if len(row) != len(header):
+                    raise ValueError(f"Column count mismatch at input row {number}")
+                row.extend([a.na] * (len(columns) - len(row)))
+                snp = "" if row[si].upper() in missing else row[si]
+                ch = "" if row[ci].upper() in missing else norm_chr(row[ci])
+                pos = None if row[pi].upper() in missing else int(row[pi])
+                yield row, snp, ch, pos
 
-	# Optional allele columns for enforcement (must be present in input under these exact names)
-	parser.add_argument(
-		"--ref",
-		dest="ref_col",
-		default=None,
-		help="exact REF column name (optional; if provided, enforce allele match)",
-	)
-	parser.add_argument(
-		"--alt",
-		dest="alt_col",
-		default=None,
-		help="exact ALT column name (optional; if provided, enforce allele match)",
-	)
+    by_id, by_site = defaultdict(list), defaultdict(list)
+    if a.database:
+        wanted_ids, wanted_sites = set(), set()
+        for row, snp, ch, pos in rows():
+            if snp and (not ch or pos is None):
+                wanted_ids.add(snp)
+            elif not snp and ch and pos and pos > 0:
+                wanted_sites.add((ch, pos))
+        if wanted_ids or wanted_sites:
+            for path in database_files(a.database):
+                for snp, site, ref, alt in db_rows(path, wanted_ids, wanted_sites):
+                    if snp in wanted_ids:
+                        by_id[snp].append((site, ref, alt))
+                    if site in wanted_sites:
+                        by_site[site].append((snp, ref, alt))
+        del wanted_ids, wanted_sites
+    else:
+        print("FASTA has no rsIDs. Missing IDs will stay missing. Use -d to add IDs.", file=sys.stderr)
 
-	parser.add_argument("--na", default="NA", help="NA string (default 'NA')")
-
-	args = parser.parse_args()
-
-	global NA_STR
-	NA_STR = args.na
-	sep = norm_sep(args.sep)
-
-	# Read input header
-	with open_any(args.input, "rt") as f:
-		header_line = f.readline().rstrip("\n")
-	header_cols = [c.strip() for c in split_with_sep(header_line, sep)]
-
-	# Exact indices for user-specified names (only these matter)
-	idx_snp = find_col_index(header_cols, args.snp)
-	idx_chr = find_col_index(header_cols, args.chr_col)
-	idx_pos = find_col_index(header_cols, args.pos_col)
-	idx_ref = find_col_index(header_cols, args.ref_col) if args.ref_col else None
-	idx_alt = find_col_index(header_cols, args.alt_col) if args.alt_col else None
-
-	# Which arg-named columns are already present?
-	have_arg_snp = idx_snp is not None
-	have_arg_chr = idx_chr is not None
-	have_arg_pos = idx_pos is not None
-
-	# We must ensure OUTPUT has exactly these names; add any that are missing
-	need_add_snp = not have_arg_snp
-	need_add_chr = not have_arg_chr
-	need_add_pos = not have_arg_pos
-
-	# Derive coordinates from SNP or SNP from exact CHR/POS columns.
-	rsids: Set[str] = set()
-	pos_keys: Set[Tuple[str, int]] = set()
-
-	# If we might derive CHR/POS from SNP for new columns, collect rsids
-	if (need_add_chr or need_add_pos) and have_arg_snp:
-		rsids = collect_rsids(args.input, sep, idx_snp)
-
-	# If we might derive SNP from CHR+POS for new column, collect (chr,pos)
-	if need_add_snp and have_arg_chr and have_arg_pos:
-		pos_keys = collect_poskeys(args.input, sep, idx_chr, idx_pos)
-
-	# If nothing to add, just copy input to output as-is
-	if not (need_add_snp or need_add_chr or need_add_pos):
-		with open_any(args.input, "rt") as fin, open_any(args.output, "wt") as fout:
-			for line in fin:
-				fout.write(line if sep == "\t" else line.replace("\t", sep))
-		return
-
-	# Build db maps only if needed
-	if rsids or pos_keys:
-		rsid2pos_multi, pos2rsid_multi = scan_db_for_matches(args.database, rsids, pos_keys)
-	else:
-		rsid2pos_multi = defaultdict(list)
-		pos2rsid_multi = defaultdict(list)
-
-	# Enforce allele only if both --ref and --alt are provided AND those columns exist
-	enforce_allele = (
-		(idx_ref is not None) and (idx_alt is not None) and (args.ref_col is not None) and (args.alt_col is not None)
-	)
-
-	# Write output
-	write_output(
-		args.input,
-		args.output,
-		sep,
-		idx_snp,
-		idx_chr,
-		idx_pos,
-		idx_ref,
-		idx_alt,
-		rsid2pos_multi,
-		pos2rsid_multi,
-		out_snp_name=args.snp,
-		out_chr_name=args.chr_col,
-		out_pos_name=args.pos_col,
-		need_add_snp=need_add_snp,
-		need_add_chr=need_add_chr,
-		need_add_pos=need_add_pos,
-		enforce_allele=enforce_allele,
-	)
+    extra = ["FASTA_REF", "FASTA_ALT", "FASTA_STATUS"] if a.fasta else []
+    if set(extra).intersection(columns):
+        parser.error("input already has FASTA annotations; use the original input")
+    counts = Counter()
+    fd, name = tempfile.mkstemp(dir=a.output.parent, suffix=a.output.suffix)
+    os.close(fd)
+    try:
+        with (closing(IndexedFasta(a.fasta)) if a.fasta else nullcontext()) as fa, stream(Path(name), "wt") as out:
+            print(*columns, *extra, sep=sep, file=out)
+            for row, snp, ch, pos in rows():
+                counts["rows"] += 1
+                def matches(ref, alt):
+                    if not a.ref or (not explicit_pair and not ref and not alt):
+                        return True
+                    return alleles_match_subset(row[ri], row[ai], ref, alt)
+                if snp and (not ch or pos is None):
+                    choices = {site for site, r, t in by_id.get(snp, ()) if matches(r,t)
+                               and (not ch or ch == site[0]) and (pos is None or pos == site[1])}
+                    if len(choices) == 1:
+                        new_ch, new_pos = choices.pop()
+                        if not ch:
+                            row[ci] = new_ch
+                        if pos is None:
+                            row[pi] = str(new_pos)
+                        counts["coordinates_added"] += 1
+                    else:
+                        counts["ambiguous_position" if choices else "unknown_position"] += 1
+                elif not snp:
+                    choices = {rs for rs,r,t in by_site.get((ch,pos), ()) if matches(r,t)}
+                    if len(choices) == 1:
+                        row[si] = choices.pop()
+                        counts["rsids_added"] += 1
+                    else:
+                        row[si] = a.na
+                        counts["ambiguous_id" if choices else "unknown_id"] += 1
+                if fa:
+                    r, t, status = assign_pair(fa, row[ci], row[pi], row[ri], row[ai])
+                    if (a.ref,a.alt) != ("EA","NEA"):
+                        status = status.replace("NEA_IS_REF","SECOND_IS_REF").replace("EA_IS_REF","FIRST_IS_REF")
+                    row.extend([a.na if r=="NA" else r, a.na if t=="NA" else t, status])
+                    counts[status] += 1
+                print(*row, sep=sep, file=out)
+        os.replace(name, a.output)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    print(dict(counts), file=sys.stderr)
 
 
 if __name__ == "__main__":
-	main()
+    main()

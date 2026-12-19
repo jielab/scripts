@@ -40,7 +40,7 @@ def read_header(reader, out38):
     raise ValueError("Empty PVAR")
 
 
-def source_span(fields, source, group, stem):
+def source_span(fields, source, group, stem, require_ref=False):
     """Use FASTA to choose a mapping span only. Never reorder PVAR alleles."""
     label, bp, _, ref, alt = fields[:5]
     pos = int(bp)
@@ -55,6 +55,10 @@ def source_span(fields, source, group, stem):
     start = pos - 1
     ref_ok = seq.startswith(ref.encode(), start)
     alt_ok = bool(alt != ref and DNA.fullmatch(alt) and seq.startswith(alt.encode(), start))
+    # A realigned PFILE can only be shared when REF itself matches both builds.
+    # Ambiguous prefix matches in typ/hap remain masked under the legacy span policy.
+    if require_ref and not ref_ok:
+        return label, -1, False
     # Preserve the established REF span for imputed indels with shared prefixes.
     # For hap/typ neither a double match nor a missing match fixes a unique span.
     if ref == alt or (not ref_ok and not alt_ok) or (ref_ok and alt_ok and group != "imp"):
@@ -103,7 +107,7 @@ def make_generation(args, group, src, tmp, dest, sources, fingerprint):
                 if chromosome(row[0]) == "chrMT" and not same_mt:
                     label, p37, use_alt = row[0], -1, False
                 else:
-                    label, p37, use_alt = source_span(row, sources[0], group, src.name)
+                    label, p37, use_alt = source_span(row, sources[0], group, src.name, args.require_ref)
                 span = row[4] if use_alt else row[3]
                 sites.append((label, p37, span))
                 stats["alt_span"] += use_alt
@@ -136,10 +140,12 @@ def make_generation(args, group, src, tmp, dest, sources, fingerprint):
         path = companion(src, ext)
         if ext != "pgen.pgi" or path.exists():
             (dest/("data."+ext)).symlink_to(os.path.relpath(path, dest))
+    stats["require_ref"] = int(args.require_ref)
+    stats["target_ref_mismatch"] = policy["target_ref_mismatch"]
     stats["masked38"] = stats["rows"] - stats["verified38"]
     (dest/"qc.tsv").write_text("metric\tcount\n"+"".join(
         f"{key}\t{stats[key]}\n" for key in ("rows", "verified37", "swapped", "verified38",
-            "masked38", "verified38_X", "verified38_PAR1", "verified38_PAR2", "alt_span")))
+            "masked38", "verified38_X", "verified38_PAR1", "verified38_PAR2", "alt_span", "require_ref", "target_ref_mismatch")))
     (dest/"fingerprint.json").write_text(json.dumps(fingerprint, indent=2)+"\n")
 
 
@@ -182,6 +188,16 @@ def publish(args):
     raw = [companion(src, ext) for ext in ("pvar", "pgen", "psam")]
     if companion(src, "pgen.pgi").is_file():
         raw.append(companion(src, "pgen.pgi"))
+    aligned = src.parent / "ref_qc" / stem / "complete.json"
+    args.require_ref = aligned.is_file()
+    if args.require_ref:
+        metadata = json.loads(aligned.read_text())
+        if metadata["request"]["build"] != "37":
+            raise ValueError(f"Not aligned to GRCh37: {aligned}")
+        if sorted(item[:3] for item in metadata["outputs"]) != sorted(
+                [p.name, p.stat().st_size, p.stat().st_mtime_ns] for p in raw):
+            raise ValueError(f"Aligned source has changed: {src}. Check ref_qc before projection.")
+        raw.append(aligned)
     refs = [args.source_fasta, args.target_fasta]
     deps = [*refs, *(Path(str(r)+".fai") for r in refs), args.chain]
     deps.extend(Path(str(r)+".gzi") for r in refs if str(r).endswith((".gz", ".bgz", ".bgzf")))

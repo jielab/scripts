@@ -35,7 +35,8 @@ script_output_directory_args() {
         ygb/gen.sh)
             aliases[--dir-out-pfile]='--dir-pfile'
             aliases[--dir-out-lift_bed]='--dir-out'
-            aliases[--dir-out-liftover]='--dir-out'
+            aliases[--dir-out-ref-allele]='--dir-out'
+            aliases[--dir-out-lift-gen]='--dir-out'
             aliases[--dir-out-pgs]='env:YGB_PGS_OUTPUT_DIR'
             aliases[--dir-out-snp]='env:YGB_SNP_OUTPUT_DIR'
             ;;
@@ -43,6 +44,7 @@ script_output_directory_args() {
             aliases[--dir-out-phenotype]='--phenotype-dir'
             ;;
         gwas/format.sh)
+            aliases[--dir-out-raf]='--dir-raf'
             aliases[--dir-out-gwas_format]='--dir-out'
             ;;
         gu/1.arg.sh)

@@ -918,7 +918,7 @@ if [[ ${1:-} == --worker ]]; then
 	# This file is sourced by each generated per-GWAS command after format.f.sh.
 
 	# Preserve the original fill function so integrated format-time N filling can
-	# skip only its redundant rewrite while retaining match_EAF behavior.
+	# skip only its redundant rewrite when it has already run.
 	if declare -F gwas_post_fill_missing_fields >/dev/null 2>&1 &&
 		! declare -F gwas_post_fill_missing_fields_legacy >/dev/null 2>&1; then
 		eval "$(declare -f gwas_post_fill_missing_fields | sed '1s/gwas_post_fill_missing_fields/gwas_post_fill_missing_fields_legacy/')"
@@ -1056,7 +1056,8 @@ if [[ ${1:-} == --worker ]]; then
 			-v snp_col="$SNP_col" -v chr_col="$CHR_col" -v pos_col="$POS_col" \
 			-v ea_col="$EA_col" -v nea_col="$NEA_col" -v eaf_col="$EAF_col" -v n_col="$N_col" \
 			-v beta_col="$BETA_col" -v se_col="$SE_col" -v p_col="$P_col" -v logp_col="$LOG10P_col" \
-			-v chr_prefix="${CHR_PREFIX:-}" -v fill_n="$FILL_N" -v n_total="${N_TOTAL:-}" -v miss_col="$miss_col" -v audit="$audit" -v gwas="$GWAS" '
+			-v fill_eaf="${FILL_EAF:-FALSE}" -v maf_col="${MAF_col:-0}" -v minor_col="${MINOR_ALLELE_col:-0}" \
+			-v add_ref="${ADD_REF_ALLELE:-FALSE}" -v override_nea="${COL_MAP:-}" -v chr_prefix="${CHR_PREFIX:-}" -v fill_n="$FILL_N" -v n_total="${N_TOTAL:-}" -v miss_col="$miss_col" -v audit="$audit" -v gwas="$GWAS" '
     function get(c, x){x=(c>0 ? $c : "");gsub(/^[[:space:]]+|[[:space:]]+$/,"",x);return x}
     function val(c, x){x=get(c);return x=="" ? "NA" : x}
     function isnum(x){return x ~ /^[-+]?([0-9]*[.])?[0-9]+([eE][-+]?[0-9]+)?$/}
@@ -1080,11 +1081,20 @@ if [[ ${1:-} == --worker ]]; then
     }
     function validn(x){return x ~ /^[0-9]+([.][0-9]+)?$/ && x+0>0}
     function normchr(x){if(chr_prefix!=""&&index(x,chr_prefix)==1)x=substr(x,length(chr_prefix)+1);gsub(/^chr/,"",x);x=toupper(x);if(x=="X")x=23;else if(x=="Y")x=24;else if(x=="MT"||x=="M")x=25;sub(/^0+/,"",x);return x}
-    NR==1{print "SNP","CHR","POS","EA","NEA","EAF","N","BETA","SE","P" (logp_col>0 ? OFS "LOG10P" : "");next}
+    NR==1{
+      # PLINK GLM may have A1, REF and ALT but no OMITTED column. A1 may equal REF.
+      if((add_ref=="TRUE" || fill_eaf=="TRUE") && toupper(override_nea)!~/:NEA(,|$)/ && toupper(get(nea_col))=="REF"){
+        for(i=1;i<=NF;i++)if(toupper(get(i))=="ALT")raw_alt_col=i
+        if(toupper(get(ea_col))=="ALT")
+          print "WARNING: ALT is the assumed effect allele. Verify BETA/EAF coding or use --col-map." > "/dev/stderr"
+      }
+      print "SNP","CHR","POS","EA","NEA","EAF","N","BETA","SE","P" (logp_col>0 ? OFS "LOG10P" : "") (fill_eaf=="TRUE" ? OFS "MAF" OFS "MINOR_ALLELE" : "");next
+    }
     {
       chr=normchr(get(chr_col));pos=get(pos_col)
       if(chr!~/^[0-9]+$/ || chr+0<1 || chr+0>25 || pos!~/^[0-9]+$/ || pos+0<1){badcoord++;next}
       snp=get(snp_col);ea=get(ea_col);nea=get(nea_col)
+      if(raw_alt_col && toupper(ea)==toupper(nea))nea=get(raw_alt_col)
       if(snp==""||snp=="NA"||snp=="."){snp=chr ":" pos;if(ea!="")snp=snp ":" ea;if(nea!="")snp=snp ":" nea}
       p=(p_col>0 ? get(p_col) : "");lp=(logp_col>0 ? get(logp_col) : "")
       derived=(!isnum(p) && isnum(lp));if(derived)p=10^(-lp)
@@ -1095,7 +1105,7 @@ if [[ ${1:-} == --worker ]]; then
         if(!isnum(miss)||miss+0<0||miss+0>=1){print "ERROR: invalid F_MISS at row " NR > "/dev/stderr";exit 2}
         n=int(n_total*(1-miss)+0.5);nfilled++
       }else if(fill_n!="" && !validn(n)){n=fill_n;nfilled++}else if(validn(n))nkept++
-      print snp,chr+0,pos+0,ea,nea,round4(val(eaf_col)),n,round4(val(beta_col)),round4(val(se_col)),sci4(p,lp) (logp_col>0 ? OFS lp : "")
+      print snp,chr+0,pos+0,ea,nea,(fill_eaf=="TRUE" ? val(eaf_col) : round4(val(eaf_col))),n,round4(val(beta_col)),round4(val(se_col)),sci4(p,lp) (logp_col>0 ? OFS lp : "") (fill_eaf=="TRUE" ? OFS val(maf_col) OFS val(minor_col) : "")
       kept++
     }
     END{
@@ -1190,7 +1200,8 @@ if [[ ${1:-} == --worker ]]; then
 			-v snp_col="$SNP_col" -v chr_col="$CHR_col" -v pos_col="$POS_col" \
 			-v ea_col="$EA_col" -v nea_col="$NEA_col" -v eaf_col="$EAF_col" -v n_col="$N_col" \
 			-v beta_col="$BETA_col" -v se_col="$SE_col" -v p_col="$P_col" -v logp_col="$LOG10P_col" \
-			-v chr_prefix="${CHR_PREFIX:-}" -v fill_n="$FILL_N" -v audit="$audit" -v gwas="$GWAS" '
+			-v fill_eaf="${FILL_EAF:-FALSE}" -v maf_col="${MAF_col:-0}" -v minor_col="${MINOR_ALLELE_col:-0}" \
+			-v add_ref="${ADD_REF_ALLELE:-FALSE}" -v override_nea="${COL_MAP:-}" -v chr_prefix="${CHR_PREFIX:-}" -v fill_n="$FILL_N" -v audit="$audit" -v gwas="$GWAS" '
     function get(c,x){x=(c>0?$c:"");gsub(/^[[:space:]]+|[[:space:]]+$/,"",x);return x}
     function val(c,x){x=get(c);return x==""?"NA":x}
     function isnum(x){return x~/^[-+]?([0-9]*[.])?[0-9]+([eE][-+]?[0-9]+)?$/}
@@ -1223,25 +1234,34 @@ if [[ ${1:-} == --worker ]]; then
       }
       if(hm3_pos_file!="")close(hm3_pos_file)
     }
-    NR==1{print "SNP","CHR","POS","EA","NEA","EAF","N","BETA","SE","P" (logp_col>0 ? OFS "LOG10P" : "");next}
+    NR==1{
+      # PLINK GLM may have A1, REF and ALT but no OMITTED column. A1 may equal REF.
+      if((add_ref=="TRUE" || fill_eaf=="TRUE") && toupper(override_nea)!~/:NEA(,|$)/ && toupper(get(nea_col))=="REF"){
+        for(i=1;i<=NF;i++)if(toupper(get(i))=="ALT")raw_alt_col=i
+        if(toupper(get(ea_col))=="ALT")
+          print "WARNING: ALT is the assumed effect allele. Verify BETA/EAF coding or use --col-map." > "/dev/stderr"
+      }
+      print "SNP","CHR","POS","EA","NEA","EAF","N","BETA","SE","P" (logp_col>0 ? OFS "LOG10P" : "") (fill_eaf=="TRUE" ? OFS "MAF" OFS "MINOR_ALLELE" : "");next
+    }
     {
       chr=normchr(get(chr_col));pos=get(pos_col);if(chr!~/^[0-9]+$/||chr+0<1||chr+0>25||pos!~/^[0-9]+$/||pos+0<1){badcoord++;next}
       key=chr SUBSEP (pos+0);in_hm3_pos=(key in hm3pos)
-      snp=get(snp_col);ea=get(ea_col);nea=get(nea_col);if(snp==""||snp=="NA"||snp=="."){
+      snp=get(snp_col);ea=get(ea_col);nea=get(nea_col)
+      if(raw_alt_col && toupper(ea)==toupper(nea))nea=get(raw_alt_col);if(snp==""||snp=="NA"||snp=="."){
         snp=chr ":" pos;if(ea!="")snp=snp ":" ea;if(nea!="")snp=snp ":" nea
       }
       p=(p_col>0?get(p_col):"");lp=(logp_col>0?get(logp_col):"");derived=(!isnum(p) && isnum(lp));if(derived)p=10^(-lp)
       keep=(snp in hm3)||in_hm3_pos||(isnum(p)&&p+0<pthr+0);if(!keep)next
       if(ea=="")ea="NA";if(nea=="")nea="NA";if(p=="")p="NA";if(lp=="")lp="NA"
       n=val(n_col);if(fill_n!=""&&!validn(n)){n=fill_n;nfilled++}else if(validn(n))nkept++
-      print snp,chr+0,pos+0,ea,nea,round4(val(eaf_col)),n,round4(val(beta_col)),round4(val(se_col)),sci4(p,lp) (logp_col>0 ? OFS lp : "");kept++
+      print snp,chr+0,pos+0,ea,nea,(fill_eaf=="TRUE" ? val(eaf_col) : round4(val(eaf_col))),n,round4(val(beta_col)),round4(val(se_col)),sci4(p,lp) (logp_col>0 ? OFS lp : "") (fill_eaf=="TRUE" ? OFS val(maf_col) OFS val(minor_col) : "");kept++
     }
     END{print "GWAS\tN_OUTPUT\tN_DROPPED_BAD_COORD\tN_EXISTING\tN_FILLED">audit;print gwas "\t" kept+0 "\t" badcoord+0 "\t" nkept+0 "\t" nfilled+0>>audit}
   ' | {
 			IFS= read -r header
 			printf '%s\n' "$header"
 			sort -T "$GWAS_POST_TMP" -S "$GWAS_POST_SORT_MEMORY" -t $'\t' \
-				-k2,2n -k3,3n -k1,1 -k4,4 -k5,5 -k6,6 -k7,7 -k8,8 -k9,9 -k10,10 -k11,11 -u
+				-k2,2n -k3,3n -k1,1 -k4,4 -k5,5 -k6,6 -k7,7 -k8,8 -k9,9 -k10,10 -k11,11 -k12,12 -k13,13 -u
 		} >"$tmp_tsv"
 		n_out=$(($(wc -l <"$tmp_tsv") - 1))
 		((n_out < 0)) && n_out=0
@@ -1333,8 +1353,62 @@ if [[ ${1:-} == --worker ]]; then
 		fi
 	}
 
+	gwas_post_add_eaf() {
+		local target="$1" tmp marker="${QC_PREFIX}.rsid.done"
+		[[ "$DO_LIFTOVER" != TRUE ]] || return 0
+		if [[ "$FILL_EAF" != TRUE ]]; then
+			rm -f -- "${QC_PREFIX}.eaf.tsv" "${QC_PREFIX}.eaf.review.tsv.gz"
+			return 0
+		fi
+		if [[ "$REPLACE" != TRUE && -s "${QC_PREFIX}.eaf.tsv" ]] && gwas_contract check format; then
+			return 0
+		fi
+		tmp=$(mktemp "${target}.eaf.XXXXXXXX.gz") || return 1
+		if ! (set -o pipefail
+			gwas_post_zcat "$target" | python3 "${PERF_F%/*}/frequency.py" fill | gwas_clean_compress > "$tmp") || ! bgzip -t "$tmp"; then
+			rm -f -- "$tmp"
+			return 1
+		fi
+		mv -f -- "$tmp" "$target" || return 1
+		rm -f -- "${target}.csi" "${target}.tbi" "${THIN_OUT}.done"
+		if [[ "$RSID_MODE" == TRUE ]]; then
+			gwas_post_rsid_signature "$target" > "${marker}.tmp.$$"
+			mv -f -- "${marker}.tmp.$$" "$marker"
+		fi
+	}
+
+	gwas_post_add_ref() {
+		local target="$1" tmp marker="${QC_PREFIX}.rsid.done"
+		# During liftover annotate the target in the mapping pass, before publishing its receipt.
+		[[ "$DO_LIFTOVER" != TRUE ]] || return 0
+		if [[ "$ADD_REF_ALLELE" != TRUE ]]; then
+			rm -f -- "${QC_PREFIX}.ref_allele.tsv" "${QC_PREFIX}.ref_allele.review.tsv.gz"
+			return 0
+		fi
+		if [[ "$REPLACE" != TRUE && -s "${QC_PREFIX}.ref_allele.tsv" ]] && gwas_contract check format; then
+			return 0
+		fi
+		tmp=$(mktemp "${target}.ref.XXXXXXXX.gz") || return 1
+		if ! (set -o pipefail
+			python3 "$REF_HELPER" --input "$target" --fasta "$REF_FASTA" --build "$REF_BUILD" \
+				--qc-prefix "$QC_PREFIX" | gwas_clean_compress > "$tmp") || ! bgzip -t "$tmp"; then
+			rm -f -- "$tmp"
+			return 1
+		fi
+		mv -f -- "$tmp" "$target" || return 1
+		rm -f -- "${target}.csi" "${target}.tbi" "${THIN_OUT}.done"
+		if [[ "$RSID_MODE" == TRUE ]]; then
+			gwas_post_rsid_signature "$target" > "${marker}.tmp.$$"
+			mv -f -- "${marker}.tmp.$$" "$marker"
+		fi
+	}
+
 	gwas_clean_liftover_small_to_final() {
-		python3 "$LIFTOVER_HELPER" liftover --input "$SMALL" --output "$FINAL" \
+		local -a args=()
+		if [[ "$ADD_REF_ALLELE" == TRUE ]]; then
+			args=(--add-ref-allele --source-fasta "$REF_SOURCE" --target-fasta "$REF_FASTA")
+		fi
+		python3 "$LIFTOVER_HELPER" liftover "${args[@]}" --input "$SMALL" --output "$FINAL" \
 			--chain "$CHAIN" --liftOver "$LIFTOVER_BIN" --qc-prefix "$QC_PREFIX" \
 			--source-build 37 --target-build 38 --replace "$REPLACE"
 	}
@@ -1864,12 +1938,22 @@ else
 
 	gwas_format_validate_options() {
 		[[ "$chr_prefix" != *[!a-zA-Z0-9_.-]* ]] || { echo 'ERROR: --chr-prefix accepts letters, digits, dots, underscores, and hyphens' >&2; exit 2; }
+		add_ref_allele=$(upper "$add_ref_allele")
+		[[ "$add_ref_allele" == TRUE || "$add_ref_allele" == FALSE ]] || { echo 'ERROR: --add-ref-allele must be TRUE or FALSE' >&2; exit 2; }
+		if [[ -n "$ref_fasta_arg" ]]; then
+			[[ "$add_ref_allele" == TRUE ]] || { echo 'ERROR: --ref-fasta requires --add-ref-allele TRUE' >&2; exit 2; }
+			ref_fasta_arg=$(realpath -m -- "$ref_fasta_arg")
+		fi
 		rsid_mode=$(upper "$rsid_mode")
 		[[ "$rsid_mode" == TRUE || "$rsid_mode" == FALSE ]] || { echo 'ERROR: --rsid must be TRUE or FALSE' >&2; exit 2; }
 		[[ "$rsid_unmatched" == drop || "$rsid_unmatched" == keep ]] || { echo 'ERROR: --rsid-unmatched must be drop or keep' >&2; exit 2; }
 		[[ -z "$sample_info" || ( -z "$fill_n" && -z "$n_total" ) ]] || { echo 'ERROR: --sample-info cannot be combined with --fill-n or --n-total' >&2; exit 2; }
 		replace=$(upper "$replace")
 		fill_eaf=$(upper "$fill_eaf")
+		if [[ "$fill_eaf" == TRUE ]]; then
+			has_step format || has_step liftover || { echo 'ERROR: --fill-eaf requires format or liftover' >&2; exit 2; }
+			raf_root=$(realpath -m -- "$raf_root")
+		fi
 		run_cmd=$(upper "$run_cmd")
 		refGen_pop=$(upper "$refGen_pop")
 		if [[ -z "$refGen_pop" || "$refGen_pop" == *[!A-Z0-9_-]* ]]; then
@@ -1883,6 +1967,10 @@ else
 		thin=$(upper "$thin")
 		write_sig=$(upper "$write_sig")
 		step=$(echo "$step" | tr '[:upper:]' '[:lower:]')
+		if [[ "$add_ref_allele" == TRUE ]] && ! has_step format && ! has_step liftover; then
+			echo 'ERROR: use --add-ref-allele TRUE with format, liftover or run.' >&2
+			exit 2
+		fi
 		category=$(echo "$category" | tr '[:upper:]' '[:lower:]')
 		add_panel=$(echo "$add_panel" | tr '[:upper:]' '[:lower:]')
 		plot_height=$(echo "$plot_height" | tr '[:upper:]' '[:lower:]')
@@ -3058,7 +3146,8 @@ THIN_CMD
 				}
 			fi
 			cached_grch=""
-			if [[ "$liftOver" != TRUE && -s "$gwas_grch_cache" && "$gwas_grch_cache" -nt "$detection_input" ]]; then
+			# A previous lifted result's .grch is not evidence about the original raw file.
+			if [[ "$liftOver" != TRUE && "$add_ref_allele" != TRUE && "$fill_eaf" != TRUE && -s "$gwas_grch_cache" && "$gwas_grch_cache" -nt "$detection_input" ]]; then
 				cached_grch=$(awk 'NR==1 && ($1==37 || $1==38){print $1}' "$gwas_grch_cache")
 			fi
 			if [[ -n "$cached_grch" ]]; then
@@ -3073,6 +3162,40 @@ THIN_CMD
 				echo "ERROR: automatic GRCh detection failed for $gwas; the input must contain usable rsIDs from ${CHECK_GRCH_SNP_LIST:-$dir0/ygb/common/snp.lst}, or specify --grch 37/38." >&2
 				return "$rc"
 			fi
+		fi
+		local ref_build=$gwas_grch ref_fasta="" ref_source=""
+		if [[ "$liftOver" == TRUE ]]; then ref_build=38; fi
+		if [[ "$fill_eaf" == TRUE ]]; then
+			if has_step format && [[ -f "$raw" && ( "$raw" -ef "$final" || "$raw" -ef "$source_gwas" ) ]]; then
+				echo "ERROR: choose separate input and output paths for $gwas" >&2; return 2
+			fi
+			REF_BUILD="$ref_build" RAF_ROOT="$raf_root" EAF_SOURCE="$eaf_source" GNOMAD_AF="$gnomad_af" \
+				EAF_MAX_DIFF="$eaf_max_diff" EAF_MIN_MARGIN="$eaf_min_margin" \
+				python3 "${perf_f%/*}/frequency.py" check || return 1
+		fi
+		if [[ "$add_ref_allele" == TRUE ]]; then
+			if [[ "$liftOver" == TRUE ]]; then
+				ref_build=38
+				ref_source="${IMP_FASTA37:-$GWAS_DATA_ROOT/gen/1hgp/37/GRCH37.fasta.gz}"
+			fi
+			case "$ref_build" in
+				37) ref_fasta="${IMP_FASTA37:-$GWAS_DATA_ROOT/gen/1hgp/37/GRCH37.fasta.gz}" ;;
+				38) ref_fasta="${IMP_FASTA38:-$GWAS_DATA_ROOT/gen/1hgp/38/GRCH38.fasta.gz}" ;;
+				*) echo "ERROR: no final GRCh build for $gwas" >&2; return 2 ;;
+			esac
+			ref_fasta="${ref_fasta_arg:-$ref_fasta}"
+			if has_step format && [[ -f "$raw" && ( "$raw" -ef "$final" || "$raw" -ef "$source_gwas" ) ]]; then
+				echo "ERROR: separate raw and formatted GWAS files. Choose a distinct --dir-out." >&2
+				return 2
+			fi
+			local fa
+			for fa in "$ref_fasta" "$ref_source"; do
+				[[ -n "$fa" ]] || continue
+				if [[ ! -s "$fa" || ! -s "$fa.fai" || ( "$fa" =~ \.(gz|bgz|bgzf)$ && ! -s "$fa.gzi" ) ]]; then
+					echo "ERROR: need indexed FASTA $fa (.fai, plus .gzi for BGZF). Run samtools faidx on the login node." >&2
+					return 2
+				fi
+			done
 		fi
 		gwas_hm3_pos=${hm3_pos//\{grch\}/$gwas_grch}
 		gwas_pgs_pfile_dir="${pgs_pfile_dir:-$GWAS_DATA_ROOT/gen/ygb/${gwas_grch}/imp}"
@@ -3094,7 +3217,7 @@ THIN_CMD
 		gwas_refGen_cojo="${refGen_cojo:-$GWAS_DATA_ROOT/gen/1kg/${gwas_grch}/pfile/${refGen_pop}/}"
 		gwas_refGen_id_dir="${refGen_id_dir:-$GWAS_DATA_ROOT/gen/1kg/${gwas_grch}/id}"
 		gwas_refGen_keep=""
-		if has_step lead || wants_magma || { has_step format && [[ "$fill_eaf" == TRUE ]]; }; then
+		if has_step lead || wants_magma; then
 			if [[ "$refGen_pop" != ALL ]]; then
 				gwas_refGen_keep="${gwas_refGen_id_dir%/}/${refGen_pop}.id.2col"
 				need_refgen_keep "$gwas_refGen_keep" || return 1
@@ -3230,12 +3353,18 @@ DELETE_RAW=FALSE
 
 DO_STEP=$(q "$step")
 REPLACE=$(q "$replace")
-FILL_EAF=$(q "$fill_eaf")
+export FILL_EAF=$(q "$fill_eaf") EAF_SOURCE=$(q "$eaf_source") RAF_ROOT=$(q "$raf_root")
+export GNOMAD_AF=$(q "$gnomad_af") EAF_MAX_DIFF=$(q "$eaf_max_diff") EAF_MIN_MARGIN=$(q "$eaf_min_margin")
+export GWAS_ANALYSIS_ROOT=$(q "$GWAS_ANALYSIS_ROOT") QC_PREFIX
 FILL_N=$(q "$gwas_fill_n")
 RSID_MODE=$(q "$rsid_mode")
+ADD_REF_ALLELE=$(q "$add_ref_allele")
+export REF_BUILD=$(q "$ref_build")
+REF_FASTA=$(q "$ref_fasta")
+REF_SOURCE=$(q "$ref_source")
+REF_HELPER=$(q "$SCRIPTS_ROOT/0f/ref_alleles.py")
 RSID_UNMATCHED=$(q "$rsid_unmatched")
 RSID_CACHE=$(q "$rsid_cache")
-EAF_CACHE=$(q "$eaf_cache")
 CHR_PREFIX=$(q "$chr_prefix")
 COL_MAP=$(q "$col_map")
 DBSNP=$(q "${dbsnp:-$GWAS_DATA_ROOT/annot/dbsnp/rsids-v154-hg${gwas_grch/37/19}.tsv.gz}")
@@ -3289,9 +3418,7 @@ PGS_THREADS=$(q "$pgs_threads")
 if [[ ",\$DO_STEP," == *,format,* || "\$DO_STEP" == "all" ]]; then
   if [[ ! -s "\$RAW" ]]; then
     echo "ERROR: missing/empty raw GWAS for \$GWAS: \$RAW" >&2
-    echo "ERROR: removing incomplete outputs for \$GWAS before re-run." >&2
-    find "\$GWAS_DIR" -mindepth 1 -depth ! -path "\$GWAS_DIR/\$GWAS.log" -delete 2>/dev/null || true
-    rm -f -- "\${QC_PREFIX}"* "\$MH_PNG" "\$MH_META" "\${MH_PNG}.meta.tsv" "\$MH_SIG"
+    echo "Previous outputs were left in place." >&2
     exit 1
   fi
 fi
@@ -3371,8 +3498,7 @@ gwas_post_validate_format_columns(){
 }
 
 gwas_post_fill_missing_fields(){
-  local target="\$1" tmp eaf_tmp
-  local -a eaf_keep_args=()
+  local target="\$1" tmp
   [[ -s "\$target" ]] || { echo "ERROR: formatted GWAS is missing: \$target" >&2; return 1; }
 
   if [[ -n "\$FILL_N" ]]; then
@@ -3392,15 +3518,6 @@ gwas_post_fill_missing_fields(){
     fi
   fi
 
-  if [[ "\$FILL_EAF" == TRUE ]]; then
-    declare -F match_EAF >/dev/null 2>&1 || gwas_clean_load_phef
-    eaf_tmp="\${target}.fill_eaf.tmp.\$\$.gz"
-    gwas_post_log "fill missing/invalid EAF from 1KG GRCh\$GRCH: \$target"
-    [[ -z "\$REFGEN_KEEP" ]] || eaf_keep_args=(--keep "\$REFGEN_KEEP")
-    match_EAF --reference "\$REFGEN_CLUMP" "\${eaf_keep_args[@]}" --output "\$eaf_tmp" \
-      --cache "\$EAF_CACHE" --audit "\${QC_PREFIX}.fill_eaf.tsv" "\$target"
-    gzip -t "\$eaf_tmp"; mv -f "\$eaf_tmp" "\$target"
-  fi
 }
 
 gwas_post_prune_magma_dir(){
@@ -3672,6 +3789,8 @@ if [[ "\$DO_STEP" == "all" ]]; then
   DO_STEP=small; gwas_clean_run_core
   gwas_post_fill_missing_fields "\$SMALL"
   gwas_post_resolve_ids "\$SMALL"
+  gwas_post_add_ref "\$SMALL"
+  gwas_post_add_eaf "\$SMALL"
   gwas_post_ensure_index "\$SMALL"
   printf '%s\n' "\$GRCH" > "\${SMALL}.grch"
   if [[ "\$DO_LIFTOVER" == TRUE ]]; then
@@ -3689,6 +3808,8 @@ else
     DO_STEP=small; gwas_clean_run_core
     gwas_post_fill_missing_fields "\$SMALL"
     gwas_post_resolve_ids "\$SMALL"
+    gwas_post_add_ref "\$SMALL"
+    gwas_post_add_eaf "\$SMALL"
     gwas_post_ensure_index "\$SMALL"
   printf '%s\n' "\$GRCH" > "\${SMALL}.grch"
   fi

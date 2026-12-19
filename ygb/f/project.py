@@ -143,6 +143,8 @@ def project(rows, chain, ref, tmp, build, stats):
                 continue
         if ref.sequence(chrom)[start:end] == allele.encode():
             result[i] = start + 1
+        else:
+            stats["target_ref_mismatch"] = stats.get("target_ref_mismatch", 0) + 1
     return result
 
 

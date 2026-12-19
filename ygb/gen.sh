@@ -10,8 +10,9 @@ Usage:
 
 Modules:
     make-pfile  Convert VCF/BGEN/BED to PGEN
+    ref-allele  Align chromosome files to FASTA with PLINK 2 and audit retained sites
     lift-bed    Convert compressed BED interval coordinates
-    liftOver  Convert genotype coordinates
+    lift-gen    Convert genotype coordinates
     pgs       Calculate polygenic scores
     snp       Extract selected variants
     apoe      Derive APOE genotypes
@@ -34,20 +35,30 @@ Conversion options (make-pfile / lift-bed):
     --bgzip-threads N  BED compression threads [4]
     --plan-only --job-hours N --queue NAME
 
+Reference alignment (ref-allele):
+    --gen-format pgen|bed|vcf [pgen] --dir-in DIR --dir-out DIR (separate directory)
+    --grch 37|38 [infer from directory, otherwise required] --ref-fasta FILE
+    --chr all|CSV [all available chromosomes] --replace TRUE|FALSE [FALSE]
+    --vcf-dosage AUTO|GT|DS|HDS|GP [AUTO: HDS, DS, GP, otherwise GT]
+    PLINK 2 --ref-from-fa force --make-pgen. No biallelic or SNP-only filter.
+    Writes chr*.pgen/.pvar/.psam and ref_qc/summary.tsv plus ref_qc/chr*/{qc.tsv,review.tsv.gz,complete.json}.
+    Keep ref_qc with the files. Inspect unresolved calls before replacing any source.
+
 Main options:
     --dir-in DIR --dir-out DIR  Input/output
     --dir-gen DIR --data NAME  Genotype dataset
-    --dir-runtime DIR  liftOver work root [ANALYSIS_ROOT/ygb/gen/liftOver]
+    --dir-runtime DIR  lift-gen work root [ANALYSIS_ROOT/ygb/gen/liftOver]
     --chain-file FILE  Liftover chain
-    --data NAME  liftOver: process NAME.pvar with matching .pgen/.psam (e.g. ancient)
-    --chr all|CSV  Available 1-22,X PVARs by default. Explicit list: 1-22,X,XY,Y,MT.
-    liftOver requires --dir-in DIR --dir-out DIR, one dataset per invocation.
+    --data NAME  lift-gen: process NAME.pvar with matching .pgen/.psam (e.g. ancient)
+    --chr all|CSV  lift-gen defaults to 1-22,X. Use all to include available XY,Y,MT and split sets.
+    lift-gen requires --dir-in DIR --dir-out DIR, one dataset per invocation.
     For UKB 37/hap, 37/typ or 37/imp, specify the matching 38 output directory.
     Omit --chr for default selection or specify e.g. --chr X,XY.
-    Defaults: IMP_FASTA37 / IMP_FASTA38 in 1hgp, IMP_CHAIN_DIR in files/liftOver; see IMPUTE.md.
+    Defaults: IMP_FASTA37 / IMP_FASTA38 in 1hgp, IMP_CHAIN_DIR in files/liftOver; see f/ref_paths.sh.
     --ref-fasta FILE  Indexed GRCh38 FASTA [${DIR_GEN}/1hgp/38/GRCH38.fasta.gz]
     UKB 37->38: preserve variant order, IDs and allele order. Unmapped POS=-1.
-    Link PGEN and PSAM to 37. REF is not normalized to the target FASTA.
+    Link PGEN and PSAM to 37. Aligned inputs require matching source and target REF.
+    No allele swaps during projection. Unaligned legacy inputs retain the span policy.
     imp and generic projections retain genotype coding. PSAM is shared with the source.
     --input FILE --label NAME  PGS input and label
     --export-allele FILE  SNP export counted alleles (variant ID and allele)
@@ -71,8 +82,9 @@ Permanent output directories (legacy options remain accepted):
                                   make-pfile: pfiles [input VCF sibling pfile/].
   --dir-out-lift_bed DIR
                                   lift-bed: destination directory (required).
-  --dir-out-liftover DIR
-                                  liftover: destination directory (required).
+  --dir-out-ref-allele DIR         Aligned pfiles (required).
+  --dir-out-lift-gen DIR
+                                  lift-gen: destination directory (required).
   --dir-out-pgs DIR
                                   Published PGS tables [${DIR_GEN}/ygb/37/pgs].
   --dir-out-snp DIR
@@ -86,8 +98,11 @@ Additional options:
   --pgs-threads N                  Threads for polygenic scoring.
 
 Examples:
-    ./gen.sh liftOver --dir-in "${DIR_GEN}/ygb/37/typ" --dir-out "${DIR_GEN}/ygb/38/typ"
-    ./gen.sh liftOver --chr X,XY --dir-in "${DIR_GEN}/ygb/37/hap" --dir-out "${DIR_GEN}/ygb/38/hap"
+    ./gen.sh ref-allele --gen-format pgen --dir-in /work/sph-huangj/data/gen/ygb/37/typ --dir-out /work/sph-huangj/data/gen/ygb/37/typ.NEW --cores 20 --wait TRUE
+    ./gen.sh ref-allele --gen-format bed --dir-in /path/37/bed --dir-out /path/37/bed.NEW --chr 20
+    ./gen.sh ref-allele --gen-format vcf --dir-in /path/38/vcf --dir-out /path/38/pfile --chr 20
+    ./gen.sh lift-gen --dir-in "${DIR_GEN}/ygb/37/typ" --dir-out "${DIR_GEN}/ygb/38/typ"
+    ./gen.sh lift-gen --chr X,XY --dir-in "${DIR_GEN}/ygb/37/hap" --dir-out "${DIR_GEN}/ygb/38/hap"
     ./gen.sh prune --grch 37
     ./gen.sh make-pfile --input-format bgen --dir-input "${DIR_GEN}/ygb/37/hap/raw" --dir-pfile "${DIR_GEN}/ygb/37/hap" --grch 37
     ./gen.sh lift-bed --dir-in "${DIR_GEN}/archaic/37/bed" --dir-out "${DIR_GEN}/archaic/38/bed" --chain-file "${DIR_FILES}/liftOver/hg19ToHg38.over.chain.gz"
@@ -98,20 +113,24 @@ Examples:
 PUBLIC_ENTRY_HELP
     exit 0
 fi
-# Bare liftOver is a usage request. It must work on a login shell without a runtime.
-if [[ ${BASH_SOURCE[0]} == "$0" && $# -ge 1 && ${1,,} == liftover ]]; then
+if [[ ${1:-} == ref-allele && ( $# == 1 || ${2:-} == -h || ${2:-} == --help ) ]]; then
+    bash "${BASH_SOURCE[0]}" --help
+    exit $?
+fi
+# Bare lift-gen is a usage request. It must work on a login shell without a runtime.
+if [[ ${BASH_SOURCE[0]} == "$0" && $# -ge 1 && ${1,,} == lift-gen ]]; then
     if (( $# == 1 )) || [[ ${2:-} == -h || ${2:-} == --help ]]; then
         cat <<'LIFT_HELP'
 Usage:
-  ./gen.sh liftOver --dir-in DIR --dir-out DIR [--chr CSV]
+  ./gen.sh lift-gen --dir-in DIR --dir-out DIR [--chr CSV]
 
 Examples:
-  ./gen.sh liftOver --dir-in "$DIR_GEN/ygb/37/hap" --dir-out "$DIR_GEN/ygb/38/hap"
-  ./gen.sh liftOver --dir-in "$DIR_GEN/ygb/37/typ" --dir-out "$DIR_GEN/ygb/38/typ"
-  ./gen.sh liftOver --dir-in "$DIR_GEN/ygb/37/imp" --dir-out "$DIR_GEN/ygb/38/imp"
-  ./gen.sh liftOver --chr X,XY --dir-in "$DIR_GEN/ygb/37/hap" --dir-out "$DIR_GEN/ygb/38/hap"
+  ./gen.sh lift-gen --dir-in "$DIR_GEN/ygb/37/hap" --dir-out "$DIR_GEN/ygb/38/hap"
+  ./gen.sh lift-gen --dir-in "$DIR_GEN/ygb/37/typ" --dir-out "$DIR_GEN/ygb/38/typ"
+  ./gen.sh lift-gen --dir-in "$DIR_GEN/ygb/37/imp" --dir-out "$DIR_GEN/ygb/38/imp"
+  ./gen.sh lift-gen --chr X,XY --dir-in "$DIR_GEN/ygb/37/hap" --dir-out "$DIR_GEN/ygb/38/hap"
 
-UKB 37->38: --chr all (default) includes only available chr1-22 and chrX.
+UKB 37->38: omitting --chr selects available chr1-22 and chrX. --chr all includes available extra sets.
 Use --chr 1-22,X,XY,Y,MT to include XY, Y and MT when all inputs exist.
 Keep input IDs and allele order. Link PGEN and PSAM to 37. Failed positions stay -1.
 Jobs, QC and temporary files are under ANALYSIS_ROOT/ygb/gen/liftOver.
@@ -1264,7 +1283,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/../0f/phenotype_jobs.sh"
 # The shared scheduler checks its Python during initialization, including on a login node.
 for module_arg in "$@"; do
-    if [[ ${module_arg,,} == liftover ]]; then
+    if [[ ${module_arg,,} =~ ^(lift-gen|ref-allele)$ ]]; then
         source "$SCRIPT_DIR/f/ref_paths.sh"
         lift_python=${IMP_ENV:-/work/sph-huangj/.conda/envs/ygb-impute}/bin/python
         if [[ -x $lift_python ]]; then
@@ -1275,7 +1294,7 @@ for module_arg in "$@"; do
 done
 # Each UKB PFILE has its own LSF allocation. Explicit resource flags take precedence.
 first_task=${1:-}
-if [[ ${first_task,,} == liftover ]]; then
+if [[ ${first_task,,} == lift-gen ]]; then
     for flag in "$@"; do
         case "${flag%/}" in */37/hap|*/37/typ|*/37/imp|37/hap|37/typ|37/imp)
             set -- --cores "${YGB_THREADS:-4}" --memory-gb "${YGB_MEMORY_GIB:-16}" "$@"
@@ -1417,7 +1436,9 @@ dispatch_ukb_lift() {
         for chrom in "${lift_chrs[@]}"; do inputs+=("$dir/chr$chrom.pvar"); done
     else
         inputs=()
-        for chrom in {1..22} X; do
+        local -a labels=({1..22} X)
+        if [[ ${lift_all_available:-0} == 1 ]]; then labels+=(XY Y MT M X.male 23 24 25 26); fi
+        for chrom in "${labels[@]}"; do
             if [[ -f $dir/chr$chrom.pvar ]]; then inputs+=("$dir/chr$chrom.pvar"); fi
         done
         (( ${#inputs[@]} )) || { echo "ERROR: no .pvar files under $dir" >&2; return 1; }
@@ -1444,13 +1465,13 @@ dispatch_ukb_lift() {
         dir=${pv%/*}; group=${dir##*/}; stem=${pv##*/}; stem=${stem%.pvar}
         item_name="lift.$group.$stem"
         (YGB_JOB_DIR="$plan/$item_name"; YGB_WRITE_ONLY=1
-         ygb_dispatch "$item_name" "$plan" "$SCRIPT_DIR/gen.sh" liftOver --dir-in "$dir_in" --dir-out "$dir_out" --lift-item "$group" "$stem" \
+         ygb_dispatch "$item_name" "$plan" "$SCRIPT_DIR/gen.sh" lift-gen --dir-in "$dir_in" --dir-out "$dir_out" --lift-item "$group" "$stem" \
               --cores "$YGB_THREADS" --dir-runtime "$dir_runtime" --chain-file "$chain_file" --ref-fasta "$ref_fasta")
         local -a script=("$plan/$item_name"/*/"$item_name.cmd")
         (( ${#script[@]} == 1 )) || { echo "ERROR: missing worker plan for $pv" >&2; return 1; }
         cmd_files+=("${script[0]}")
     done
-    printf '[liftOver] %s PFILE jobs; logs in %s\n' "${#cmd_files[@]}" "$plan"
+    printf '[lift-gen] %s PFILE jobs; logs in %s\n' "${#cmd_files[@]}" "$plan"
     (( ! YGB_WRITE_ONLY )) || return 0
     runner=("$YGB_PYTHON" "$shared_dir/submit_jobs.py" --submit "$submit" --jobs-N "$jobs_N" --journal "$plan/submission.jsonl")
     [[ $SUBMIT_WAIT != TRUE ]] || runner+=(--wait)
@@ -1468,9 +1489,9 @@ run_liftover() {
 	# Keep every PVAR row in its original position.  Only POS changes; rows that
 	# cannot be mapped and verified against the target reference receive POS=-1.
 	set -o pipefail
-	: "${dir_in:?ERROR: liftOver requires --dir-in}"
-	: "${dir_out:?ERROR: liftOver requires --dir-out}"
-	: "${chain_file:?ERROR: liftOver requires --chain-file}"
+	: "${dir_in:?ERROR: lift-gen requires --dir-in}"
+	: "${dir_out:?ERROR: lift-gen requires --dir-out}"
+	: "${chain_file:?ERROR: lift-gen requires --chain-file}"
 
 	dir_in=$(to_wsl_path "$dir_in")
 	dir_out=$(to_wsl_path "$dir_out")
@@ -1904,6 +1925,10 @@ EOF2
 }
 
 pos_args=()
+align_format=pgen
+align_build=
+align_replace=FALSE
+align_dosage=AUTO
 lift_in_given=0
 lift_out_given=0
 flank=
@@ -1914,6 +1939,10 @@ while [[ $# -gt 0 ]]; do
 			usage
 			exit 0
 			;;
+        --gen-format) align_format=${2:?missing --gen-format}; shift 2 ;;
+        --grch) align_build=${2:?missing --grch}; shift 2 ;;
+        --replace) align_replace=${2:?missing --replace}; shift 2 ;;
+        --vcf-dosage) align_dosage=${2:?missing --vcf-dosage}; shift 2 ;;
         --lift-item)
             lift_group=${2:?missing dataset}
             lift_stem=${3:?missing PFILE basename}
@@ -1948,6 +1977,7 @@ while [[ $# -gt 0 ]]; do
 			lift_chr=${2:?ERROR: --chr needs a value}
             if [[ ${lift_chr,,} == all ]]; then
                 lift_chr=
+                lift_all_available=1
                 lift_chrs=()
                 shift 2
                 continue
@@ -2036,7 +2066,7 @@ fi
 task=${pos_args[0]:-all}
 task=$(echo "$task" | tr '[:upper:]' '[:lower:]')
 
-case "$task" in pgs|liftover|snp|apoe|all) ;; *) echo "ERROR: unknown task: $task" >&2; exit 2 ;; esac
+case "$task" in pgs|lift-gen|ref-allele|snp|apoe|all) ;; *) echo "ERROR: unknown task: $task" >&2; exit 2 ;; esac
 if [[ -n ${label:-} && ! $label =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     echo 'ERROR: --label must be a path-free name' >&2; exit 2
 fi
@@ -2062,12 +2092,43 @@ case "$task" in
         snp_file_type=${snp_file_type:-snp}
         ;;
 esac
-if [[ $task == liftover ]]; then
+if [[ $task == ref-allele ]]; then
+    (( lift_in_given && lift_out_given )) || { echo "ERROR: ref-allele requires --dir-in and --dir-out" >&2; exit 2; }
+    dir_in=$(realpath -m -- "$(to_wsl_path "$dir_in")")
+    dir_out=$(realpath -m -- "$(to_wsl_path "$dir_out")")
+    if [[ "$dir_in/" =~ /(37|38)/ ]]; then
+        detected=${BASH_REMATCH[1]}
+        [[ -z $align_build || $align_build == "$detected" ]] || { echo 'ERROR: conflicting input build and --grch' >&2; exit 2; }
+        align_build=$detected
+    fi
+    case $align_build in
+        37) ref_fasta=${ref_fasta:-$IMP_FASTA37} ;;
+        38) ref_fasta=${ref_fasta:-$IMP_FASTA38} ;;
+        *) echo 'ERROR: specify --grch 37 or 38 when the build is absent from --dir-in' >&2; exit 2 ;;
+    esac
+    ref_fasta=$(realpath -m -- "$(to_wsl_path "$ref_fasta")")
+    align_args=(--dir-in "$dir_in" --dir-out "$dir_out" --fasta "$ref_fasta" --grch "$align_build"
+                --gen-format "${align_format,,}" --replace "${align_replace^^}" --vcf-dosage "${align_dosage^^}"
+                --threads "$YGB_THREADS" --chrom "${lift_chrs[@]}")
+    IMP_ENV=${IMP_ENV:-/work/sph-huangj/.conda/envs/ygb-impute}
+    OS_PATH_KEYS+=(IMP_ENV IMP_FASTA37 IMP_FASTA38 PLINK2_BIN PLINK2)
+    if (( ! YGB_EXECUTE )); then
+        "$YGB_PYTHON" "$SCRIPT_DIR/f/ref_allele.py" "${align_args[@]}" --check
+        ygb_dispatch "gen.ref-allele" "$ANALYSIS_ROOT/ygb/gen/ref-allele" "$SCRIPT_DIR/gen.sh" "${worker_args[@]}"
+        exit $?
+    fi
+    ygb_worker_runtime
+    if [[ -d "$IMP_ENV/bin" ]]; then export PATH="$IMP_ENV/bin:$PATH"; fi
+    align_plink=${PLINK2_BIN:-}
+    if [[ -z $align_plink ]]; then align_plink=$(command -v plink2 || printf '%s' "${PLINK2:-plink2}"); fi
+    exec "$YGB_PYTHON" "$SCRIPT_DIR/f/ref_allele.py" "${align_args[@]}" --memory "$YGB_PLINK_MEMORY_MB" --plink2 "$align_plink"
+fi
+if [[ $task == lift-gen ]]; then
     chain_file=${chain_file:-$IMP_CHAIN_DIR/hg19ToHg38.over.chain.gz}
     ref_fasta=${ref_fasta:-$IMP_FASTA38}
     if [[ -z ${bim_file:-} ]]; then
         if (( ! lift_in_given || ! lift_out_given )); then
-            echo 'Usage: ./gen.sh liftOver --dir-in DIR --dir-out DIR [--chr CSV]' >&2
+            echo 'Usage: ./gen.sh lift-gen --dir-in DIR --dir-out DIR [--chr CSV]' >&2
             exit 2
         fi
         dir_in=$(realpath -m -- "$(to_wsl_path "$dir_in")")
@@ -2090,7 +2151,7 @@ if [[ $task == liftover ]]; then
     if [[ ${ukb_group:-} =~ ^(hap|typ|imp)$ ]]; then
         dir_runtime=$(realpath -m -- "${dir_runtime:-$ANALYSIS_ROOT/ygb/gen/liftOver}")
         if [[ $dir_runtime == "$source_build" || $dir_runtime == "$source_build/"* ]]; then
-            echo 'ERROR: liftOver runtime must be outside the read-only 37 directory' >&2
+            echo 'ERROR: lift-gen runtime must be outside the read-only 37 directory' >&2
             exit 2
         fi
         repair_env=$(realpath -m -- "${IMP_ENV:-/work/sph-huangj/.conda/envs/ygb-impute}")
@@ -2118,8 +2179,8 @@ case "$task" in
 esac
 case "$task" in
     snp|all) : "${snp_data:?ERROR: snp requires --data}" "${snp_file:?ERROR: snp requires --snp-file}"         "${snp_file_type:?ERROR: snp requires --snp-file-type}" "${dir_out:?ERROR: snp requires --dir-out}" "${label:?ERROR: snp requires --label}" ;;
-    liftover) : "${dir_out:?ERROR: liftOver requires --dir-out}" "${chain_file:?ERROR: liftOver requires --chain-file}"
-        [[ -n ${bim_file:-} ]] || : "${dir_in:?ERROR: liftOver requires --dir-in}" ;;
+    lift-gen) : "${dir_out:?ERROR: lift-gen requires --dir-out}" "${chain_file:?ERROR: lift-gen requires --chain-file}"
+        [[ -n ${bim_file:-} ]] || : "${dir_in:?ERROR: lift-gen requires --dir-in}" ;;
 esac
 dir_gen=${dir_gen:-$DIR_GEN/ygb/37}
 # SNP and PGS calculations must use imputed pgen inputs, never typed inputs.
@@ -2138,7 +2199,7 @@ case "$task" in
         ;;
 esac
 job_root=${dir_out:-$ANALYSIS_ROOT/ygb/gen/$task}
-if [[ $task == liftover ]]; then job_root=$dir_runtime; fi
+if [[ $task == lift-gen ]]; then job_root=$dir_runtime; fi
 if [[ $task == pgs && -z ${dir_out:-} ]]; then job_root=$job_root/$label; fi
 ygb_dispatch "gen.$task${label:+.$label}" "$job_root" "$SCRIPT_DIR/gen.sh" "${worker_args[@]}"
 ygb_worker_runtime
@@ -2152,7 +2213,7 @@ fi
 
 case "$task" in
 	pgs) run_pgs ;;
-	liftover) run_liftover ;;
+	lift-gen) run_liftover ;;
 	snp) run_snp ;;
 	apoe) run_apoe ;;
 	all)

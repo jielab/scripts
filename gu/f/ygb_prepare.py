@@ -469,6 +469,37 @@ def formatted_path(value, chrom):
 	return Path(value.replace("{chr}", chrom)).expanduser().resolve() if value else None
 
 
+def selection_rows(path, chrom, args, indexed_pvar, counts, work):
+	"""Keep PLINK row numbers fixed. Sort only the selection table when lifted positions run backwards."""
+	rows = read_pvar(path, indexed_pvar)
+	if str(args.grch) != "38":
+		yield from rows
+		return
+	# For a 38 view, genomic order is not necessarily PGEN order. Never
+	# reorder the PVAR used with the source PGEN. Bound the temporary sort.
+	with tempfile.TemporaryDirectory(dir=work, prefix=".selection-") as folder:
+		table = Path(folder) / "variants.tsv"
+		previous = 0
+		with table.open("w") as out:
+			for row in rows:
+				if row.pos == -1:
+					counts["input_variants"] += 1
+					counts["masked_lift_variants"] += 1
+					continue
+				if row.chrom == chrom:
+					if row.pos < previous:
+						counts["backward_steps"] += 1
+					previous = row.pos
+				print(row.pos, row.chrom, row.id, row.ref, row.alt, row.info, row.ordinal, sep="\t", file=out)
+		if counts["backward_steps"]:
+			subprocess.run(["sort", "-s", "-T", folder, "-S", "128M", "-k1,1n", "-o", table, table],
+			               check=True, env=dict(os.environ, LC_ALL="C"))
+		with table.open() as data:
+			for line in data:
+				pos, code, name, ref, alt, info, ordinal = line.rstrip("\n").split("\t")
+				yield Variant(code, int(pos), name, ref, alt, info, int(ordinal))
+
+
 def select_variants(path, chrom, args, output, indexed_pvar=None):
 	quality_path = formatted_path(args.ygb_info_file, chrom)
 	quality = QualityStream(quality_path, chrom) if quality_path else None
@@ -496,7 +527,7 @@ def select_variants(path, chrom, args, output, indexed_pvar=None):
 				counts["selected_variants"] += 1
 			pending.clear()
 			pending_biallelic = 0
-		for row in read_pvar(path, indexed_pvar):
+		for row in selection_rows(path, chrom, args, indexed_pvar, counts, Path(output).parent):
 			counts["input_variants"] += 1
 			if args.regions and not any(lo < row.pos <= hi for lo,hi in regions):
 				continue
@@ -729,6 +760,9 @@ def inspect(args):
 		stats, buckets, probes = Counter(), set(), []
 		for row in read_pvar(paths[2]):
 			stats["variants"] += 1
+			if row.pos == -1:
+				stats["masked_lift_variants"] += 1
+				continue
 			if row.chrom != chrom or (chrom == "X" and not nonpar(row.chrom, row.pos, args.grch)) or not biallelic_snp(row):
 				continue
 			stats["biallelic_snps_in_scope"] += 1
@@ -911,19 +945,21 @@ def export_vcf(args):
 			keep, sex = write_keep_and_sex(stage / "selected", samples)
 			filtered = stage / "filtered"
 			input_args = ["--pgen", paths[0], "--pvar", indexed_pvar, "--psam", paths[1]] if indexed_pvar else plink_input(base, paths)
-			command = ["plink2", *input_args, "--keep", args.ygb_keep if args.existing_pgen else keep, "--extract", ids, "--snps-only", "just-acgt", "--max-alleles", "2", "--threads", args.ygb_threads, "--memory", args.ygb_memory_mb, "--fa", args.ygb_ref_fasta, "--ref-from-fa"]
-			if args.existing_pgen:
-				# Imported YGB allele order may be marked known although ALT is
-				# the FASTA reference. PLINK swaps allele indexes and GTs together;
-				# the subsequent strict FASTA audit still rejects true mismatches.
-				command += ["force"]
+			command = ["plink2", *input_args, "--keep", args.ygb_keep if args.existing_pgen else keep, "--extract", ids, "--snps-only", "just-acgt", "--max-alleles", "2", "--threads", args.ygb_threads, "--memory", args.ygb_memory_mb]
 			if args.male_only or chrom == "X":
 				command += ["--keep-males"]
 			if not args.existing_pgen and args.ygb_source == "imp" and info["dosages_present"] is True:
 				command += ["--hard-call-threshold", args.ygb_hardcall_threshold]
 			if not args.existing_pgen:
 				command += ["--update-sex", sex]
-			command += ["--make-pgen", "--out", filtered]
+			if selection.get("backward_steps"):
+				# Sort the selected genotypes and metadata together, never the shared PGEN.
+				ordered = stage / "ordered"
+				run([*command, "--sort-vars", "--make-pgen", "--out", ordered], stage / "sort.command.txt")
+				command = ["plink2", "--pfile", ordered, "--threads", args.ygb_threads, "--memory", args.ygb_memory_mb]
+			# Imported REF may be marked known. Recode allele indexes, phased calls
+			# and dosages together. The strict bcftools FASTA audit below remains mandatory.
+			command += ["--fa", args.ygb_ref_fasta, "--ref-from-fa", "force", "--make-pgen", "--out", filtered]
 			run(command, stage / "filter.command.txt")
 			# Regenerate hardcalls first, then evaluate their missingness in a new
 			# invocation. REF reassignment cannot share a PLINK stats command.

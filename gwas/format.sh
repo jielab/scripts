@@ -5,6 +5,9 @@ set -- "${SCRIPT_OUTPUT_DIRECTORY_ARGS[@]}"
 
 # Public help returns before runtime setup, input access or job submission.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    if [[ ${1:-} == make-raf && ( $# == 1 || ${2:-} == -h || ${2:-} == --help ) ]]; then
+        exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/f/frequency.py" build --help
+    fi
     case "${1:-}" in
         ""|-h|--help|help)
             cat <<'PUBLIC_ENTRY_HELP'
@@ -14,12 +17,14 @@ Usage:
   ./format.sh run|MODULE [options]
 
 Modules:
+  make-raf                         Build indexed chromosome RAF tables once. Use make-raf --help.
   run                              Standard pipeline including cis (requires --cis-bed), lead, h2 and PGS.
                                   Select magma explicitly to include gene analysis.
   MODULE[,MODULE...]               Select format, thin, magma, liftover, cis, lead, mplot, h2 or pgs.
                                   Formatting/liftover precede thinning and downstream analysis.
 
 Permanent output directories (legacy options remain accepted):
+  --dir-out-raf DIR                RAF root [${GWAS_DATA_ROOT}/annot/raf]. Also use this root with format.
   --dir-out-gwas_format DIR
                                   Formatted GWAS [${GWAS_DATA_ROOT}/gwas/LABEL].
 
@@ -57,6 +62,8 @@ Lead outputs (both methods run automatically):
 Additional options:
   --data-root DIR                  Data root.
   --n-total N                      Total GWAS sample size.
+  --add-ref-allele TRUE|FALSE      Append REF, ALT and REF_STATUS from final-build FASTA [FALSE].
+  --ref-fasta FILE                 Override indexed final FASTA (default data/gen/1hgp/BUILD/GRCHBUILD.fasta.gz).
   --rsid TRUE|FALSE                Enable rsID mapping.
   --rsid-unmatched MODE            Action for unmatched variants.
   --dbsnp FILE                     dbSNP reference for rsID mapping.
@@ -70,7 +77,13 @@ Additional options:
   --h2-conda-env NAME              LDSC Conda environment.
   --dir-clean DIR                  Cleaned summary-statistics directory.
   --dir-magma DIR                  MAGMA output directory.
-  --fill-eaf TRUE|FALSE            Fill missing effect allele frequency when supported.
+  --fill-eaf TRUE|FALSE            Check reported EAF, infer missing EAF from study MAF [FALSE].
+  --eaf-source CSV                 ygb [default], gnomad (38 only), 1kg. One EAF column per source.
+  --gnomad-af FIELD                Matched INFO field [AF], e.g. AF_nfe for non-Finnish Europeans.
+  --eaf-max-diff FLOAT             Max absolute frequency difference and panel spread [0.10].
+  --eaf-min-margin FLOAT           Min separation between candidate distances [0.10].
+                                  Use --col-map freq:MAF,minor:MINOR_ALLELE if necessary.
+                                  Valid reported EAF retains input precision with --fill-eaf TRUE.
   --phef FILE                      Phenotype helper.
   --hm3-file FILE                  HapMap3 variant list.
   --hm3-pos FILE                   HapMap3 positions.
@@ -105,6 +118,10 @@ Additional options:
   --sample-size N                  GWAS sample size for MAGMA.
 
 Examples:
+  ./format.sh make-raf --grch 37 --eaf-source ygb --cores 20 --jobs 8 --wait TRUE
+  ./format.sh make-raf --grch 38 --eaf-source gnomad,ygb --gnomad-af AF_nfe --cores 20 --jobs 6 --wait TRUE
+  ./format.sh format --label main --gwas edu --grch 38 --fill-eaf TRUE --eaf-source gnomad,ygb --gnomad-af AF_nfe --rsid FALSE --hm3 FALSE --thin FALSE
+  ./format.sh format --label main --gwas edu --grch 38 --add-ref-allele TRUE --rsid FALSE --hm3 FALSE --thin FALSE --run-cmd TRUE
   ./format.sh run --label main --plan-only
   ./format.sh format --dir-raw INPUT_DIR --dir-out OUTPUT_DIR --grch auto --run-cmd TRUE
   ./format.sh thin,mplot --label main --jobs 2 --run-cmd TRUE
@@ -138,6 +155,10 @@ export LC_ALL=C
 
 SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
 ORIGINAL_ARGS=("$@")
+if [[ ${1:-} == make-raf ]]; then
+	shift
+	exec python3 "$GWAS_ENTRY_ROOT/f/frequency.py" build "$@"
+fi
 
 
 # Command-line help
@@ -169,9 +190,16 @@ step_set=0
 jobs=4
 replace=TRUE
 fill_eaf=FALSE
+eaf_source=ygb
+raf_root="$GWAS_DATA_ROOT/annot/raf"
+gnomad_af=AF
+eaf_max_diff=0.10
+eaf_min_margin=0.10
 fill_n=""
 sample_info=""
 rsid_mode=TRUE
+add_ref_allele=FALSE
+ref_fasta_arg=''
 rsid_unmatched=drop
 dbsnp=""
 rsid_cache=""
@@ -277,6 +305,10 @@ while [[ $# -gt 0 ]]; do
 			n_total="$2"
 			shift 2
 			;;
+		--add-ref-allele)
+			need_arg_value "$1" "${2-}"; add_ref_allele="$2"; shift 2 ;;
+		--ref-fasta)
+			need_arg_value "$1" "${2-}"; ref_fasta_arg="$2"; shift 2 ;;
 		--rsid)
 			need_arg_value "$1" "${2-}"; rsid_mode="$2"; shift 2 ;;
 		--chr-prefix)
@@ -367,6 +399,16 @@ while [[ $# -gt 0 ]]; do
 			replace="$2"
 			shift 2
 			;;
+		--eaf-source)
+			need_arg_value "$1" "${2-}"; eaf_source="$2"; shift 2 ;;
+		--gnomad-af)
+			need_arg_value "$1" "${2-}"; gnomad_af="$2"; shift 2 ;;
+		--eaf-max-diff)
+			need_arg_value "$1" "${2-}"; eaf_max_diff="$2"; shift 2 ;;
+		--eaf-min-margin)
+			need_arg_value "$1" "${2-}"; eaf_min_margin="$2"; shift 2 ;;
+		--dir-raf)
+			need_arg_value "$1" "${2-}"; raf_root="$2"; shift 2 ;;
 		--fill-eaf)
 			need_arg_value "$1" "${2-}"
 			fill_eaf="$2"
@@ -777,7 +819,7 @@ if has_step mplot && [[ -n "$prot_names" ]]; then
 fi
 gwas_storage_configure
 
-log "label=$label step=$step hm3=$hm3_mode thin=$thin thin-chr-max=$thin_chr_max liftOver=$liftOver add-panel=$add_panel plot=${plot_width}x${plot_height}in@${plot_res}dpi write-sig=$write_sig add-signal=${add_signal:-none} match=$signal_match_col:$signal_match_value locus-pos=$signal_locus_pos display-col=$signal_display_col prot-names=${prot_names:-none} prot-cohort=$prot_cohort cis-bed=$cis_bed mh-plot-bed=${mh_plot_bed:-<auto:glist.37/glist.38>} cis-flank=$cis_flank chrs=$chrs jobs=$jobs run-cmd=$run_cmd submit=$submit"
+log "label=$label step=$step hm3=$hm3_mode thin=$thin thin-chr-max=$thin_chr_max liftOver=$liftOver fill-eaf=$fill_eaf eaf-source=$eaf_source add-ref-allele=$add_ref_allele add-panel=$add_panel plot=${plot_width}x${plot_height}in@${plot_res}dpi write-sig=$write_sig add-signal=${add_signal:-none} match=$signal_match_col:$signal_match_value locus-pos=$signal_locus_pos display-col=$signal_display_col prot-names=${prot_names:-none} prot-cohort=$prot_cohort cis-bed=$cis_bed mh-plot-bed=${mh_plot_bed:-<auto:glist.37/glist.38>} cis-flank=$cis_flank chrs=$chrs jobs=$jobs run-cmd=$run_cmd submit=$submit"
 log "raw=$dir_raw project=$dir_out category=$category layout=<project>/<category>/<trait>/{gwas,magma,pgs,qc} mplot=<project>/mplot coordinator-cmd=$dir_cmd refGen_clump=$refGen_clump refGen_cojo=$refGen_cojo pgs_pfile_dir=${pgs_pfile_dir:-<auto:$GWAS_DATA_ROOT/gen/ygb/GRCh/imp>}"
 if wants_magma; then
 	if [[ "$grch" == auto ]]; then

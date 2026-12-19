@@ -2324,9 +2324,9 @@ exit "$rc"'
 		if [[ ${GU_FILTERED_TARGET:-0} == 1 ]]; then
 			printf 'keep_sha256\t%s\nmale_only\t%s\n' "$(sha256sum "$GU_KEEP" | cut -d' ' -f1)" "$GU_MALE_ONLY"
 		fi
-		stat -c 'pgen\t%n:%s:%Y' "${pbase}.pgen"
-		stat -c 'pvar\t%n:%s:%Y' "$pvar"
-		stat -c 'psam\t%n:%s:%Y' "$psam"
+		stat -Lc 'pgen\t%n:%s:%y:%i' "${pbase}.pgen"
+		stat -Lc 'pvar\t%n:%s:%y:%i' "$pvar"
+		stat -Lc 'psam\t%n:%s:%y:%i' "$psam"
 		if [[ -n $GU_LOCI_FILE ]]; then
 			printf 'loci_content\t%s\n' "$(cksum <"$GU_LOCI_FILE")"
 		else

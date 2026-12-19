@@ -51,7 +51,7 @@ def effective_magma_n(env):
 
 def snapshot(stage, env):
     params={k:env.get(k,'') for k in {
-        'format':'GRCH COL_MAP CHR_PREFIX HM3_MODE P_HM3 RSID_MODE RSID_UNMATCHED FILL_N FILL_EAF N_TOTAL DO_LIFTOVER',
+        'format':'ADD_REF_ALLELE GRCH COL_MAP CHR_PREFIX HM3_MODE P_HM3 RSID_MODE RSID_UNMATCHED FILL_N FILL_EAF N_TOTAL DO_LIFTOVER',
         'magma':'GRCH MAGMA_N GWAS_N MAGMA_WINDOW CHRS',
         'lead':'GRCH P_LEAD LEAD_WINDOW CLUMP_KB CLUMP_R2 COJO_WIND LEAD_RESULT_SUFFIX CHRS REFGEN_POP',
     }[stage].split()}
@@ -61,6 +61,16 @@ def snapshot(stage, env):
         'lead':'FINAL REFGEN_CLUMP REFGEN_COJO REFGEN_KEEP',
     }[stage].split()
     paths=[]
+    if stage == 'format' and env.get('FILL_EAF') == 'TRUE':
+        import frequency
+        params['eaf'] = frequency.snapshot(env)
+    if stage == 'format' and env.get('ADD_REF_ALLELE') == 'TRUE':
+        params['REF_BUILD']=env['REF_BUILD']
+        paths.append(env['REF_HELPER'])
+        for fasta in (env.get('REF_SOURCE'), env['REF_FASTA']):
+            if not fasta: continue
+            paths.extend((fasta, fasta+'.fai'))
+            if fasta.endswith(('.gz','.bgz','.bgzf')): paths.append(fasta+'.gzi')
     for key in keys:
         value=env.get(key,'')
         if not value: continue
@@ -80,7 +90,12 @@ def snapshot(stage, env):
 
 def outputs(stage,e):
     if stage=='format':
-        return [e['FINAL'],e['FINAL']+'.tbi',e['FINAL']+'.csi']
+        files = [e['FINAL'],e['FINAL']+'.tbi',e['FINAL']+'.csi']
+        if e.get('FILL_EAF') == 'TRUE':
+            files.extend(e['QC_PREFIX']+'.eaf'+suffix for suffix in ('.tsv','.review.tsv.gz'))
+        if e.get('ADD_REF_ALLELE') == 'TRUE':
+            files.extend(e['QC_PREFIX']+'.ref_allele'+suffix for suffix in ('.tsv','.review.tsv.gz'))
+        return files
     if stage=='magma': return [e['MAGMA_PREFIX']+x for x in ('.genes.out','.genes.raw')] + [e['MAGMA_DIR']+'/magma.done']
     return [e['MERGED']+x+e.get('LEAD_RESULT_SUFFIX','') for x in ('.awk.snp','.clump.done','.cojo.done','.clumps','.jma.cojo','.ldr.cojo')]
 
@@ -107,7 +122,7 @@ def main():
     # format must have a data file and an index; empty lead selections still
     # require both independently written completion markers.
     required=outputs(stage,e)
-    if stage=='format': required=[e['FINAL']]+[next((p for p in required[1:] if Path(p).is_file()),'')]
+    if stage=='format': required=[e['FINAL']]+[next((p for p in required[1:3] if Path(p).is_file()),'')]+required[3:]
     elif stage=='lead': required=required[:3]
     if any(not p or not Path(p).is_file() or Path(p).stat().st_size==0 for p in required):
         raise RuntimeError('Cannot seal incomplete '+stage)

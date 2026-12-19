@@ -38,11 +38,9 @@ gwas_storage_configure() {
 		*) echo 'ERROR: --local-io must be AUTO, TRUE, or FALSE' >&2; return 2 ;;
 	esac
 	gwas_storage_ready=FALSE
-	eaf_cache="$project_work/eaf"
 	lead_ref_cache="$project_work/$category/lead_reference"
 	[[ "$local_io" == TRUE ]] || return 0
 	local_cache_root=$(realpath -m "${local_cache_arg:-${DIR_RUNTIME_TMP}/gwas-cache-$UID/format}")
-	eaf_cache="$local_cache_root/references/eaf"
 	lead_ref_cache="$local_cache_root/references/lead"
 	# Full clump/COJO panels are staged lazily by workers, after build detection
 	# and candidate selection. This also handles --grch auto and empty traits.

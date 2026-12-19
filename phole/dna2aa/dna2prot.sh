@@ -21,6 +21,7 @@ fi
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../0f" && pwd)/0os.sh"
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 dir0=$DIR_DAT
 diref=$DIR_ANNOT/ensembl
 dirgen=$DIR_GEN/1kg/high_coverage
@@ -61,7 +62,7 @@ awk '$4=="ABO"' "$dir0/files/ppp.b38.bed" | while IFS=$'\t' read -r chr pos1 pos
     # 4) 用你自己的 transcript 翻译脚本，从 haplotype DNA FASTA -> AA FASTA
     # 这一步不用再依赖 vcf2prot examples/reference_sequences.fasta，而是统一使用当前同版 GTF/FASTA 注释。
     parallel -j8 --bar \
-      "python $dir0/scripts/main/dna2prot.py \
+      "python '$script_dir/dna2prot.py' \
         --gene '$gene' --chr '$chr' --start '$pos1' --end '$pos2' \
         --hap-fa '$outdir/dna/{1}.H{2}.fa' --gtf '$gtf_all' \
         --out-fa '$outdir/aa/{1}.H{2}.aa.fa' \
@@ -71,7 +72,7 @@ awk '$4=="ABO"' "$dir0/files/ppp.b38.bed" | while IFS=$'\t' read -r chr pos1 pos
     # 5) 用 AlphaGenome 🚩 做 RNA/splicing 辅助预测
     # AlphaGenome 接口/教程通常使用 chr 前缀坐标 chr${chr}
     parallel -j4 --bar \
-      "python $dir0/scripts/main/alphaG_batch.py \
+      "python '$script_dir/alphaG_batch.py' \
         --gene '$gene' --chr 'chr{3}' --start '$pos1' --end '$pos2' \
         --hap-fa '$outdir/dna/{1}.H{2}.fa' --gtf '$gtf_all' \
         --outdir '$outdir/alphaG/{1}.H{2}' \

@@ -38,6 +38,11 @@ print(f'Job <{100 + len(calls)}> is submitted.')
                 path = root/relative
                 path.parent.mkdir(parents=True)
                 path.symlink_to(sys.executable)
+            # This test submits jobs to a stub and never starts R.
+            rbin = root/'.conda/envs/R4.5.3/bin'
+            rbin.mkdir(parents=True)
+            for name in ('R', 'Rscript'):
+                (rbin/name).symlink_to(tools/'bwait')
             mask = root/'data/gen/1hgp/38/genomicSuperDups.bed'
             mask.parent.mkdir(parents=True)
             mask.write_text('chr1\t0\t1\n')

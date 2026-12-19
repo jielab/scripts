@@ -14,104 +14,10 @@ from workflow_layout import named_directory
 
 # 🚩 gwas_alleles
 """Indexed FASTA access and sequence allele normalization (1-based positions)."""
-from bisect import bisect_right
-from functools import lru_cache
-import gzip
-from pathlib import Path
 from runtime_paths import DATA
-import struct
-
-
-class IndexedFasta:
-	def __init__(self, path):
-		self.index = {}
-		for line in Path(str(path) + ".fai").read_text().splitlines():
-			name, length, offset, bases, width = line.split()[:5]
-			self.index[name] = tuple(map(int, (length, offset, bases, width)))
-		self._compressed = str(path).endswith((".gz", ".bgz", ".bgzf"))
-		if self._compressed:
-			# GZI entries map uncompressed byte offsets to BGZF block offsets;
-			# the first (0, 0) block is implicit in the on-disk index.
-			data = Path(str(path) + ".gzi").read_bytes()
-			if len(data) < 8 or len(data) != 8 + 16 * struct.unpack_from("<Q", data)[0]:
-				raise ValueError(f"Invalid BGZF index: {path}.gzi")
-			pairs = [(0, 0), *struct.iter_unpack("<QQ", data[8:])]
-			self._compressed_offsets, self._plain_offsets = map(list, zip(*pairs))
-			self._compressed_size = Path(path).stat().st_size
-			if (
-				any(b[0] <= a[0] or b[1] <= a[1] for a, b in zip(pairs, pairs[1:]))
-				or pairs[-1][0] >= self._compressed_size
-			):
-				raise ValueError(f"Invalid BGZF block offsets: {path}.gzi")
-		self.handle = open(path, "rb")
-		if self._compressed:
-			header = self.handle.read(18)
-			if header[:4] != b"\x1f\x8b\x08\x04" or header[12:16] != b"BC\x02\x00":
-				self.handle.close()
-				raise ValueError(f"Expected BGZF-compressed FASTA (use bgzip): {path}")
-			self._block = lru_cache(maxsize=32)(self._read_block)
-
-	def _read_block(self, block):
-		start = self._compressed_offsets[block]
-		end = (
-			self._compressed_offsets[block + 1] if block + 1 < len(self._compressed_offsets) else self._compressed_size
-		)
-		# The final indexed block may be followed by the 28-byte BGZF EOF marker.
-		if not 0 < end - start <= 65536 + 28:
-			raise ValueError("Invalid BGZF compressed block size")
-		self.handle.seek(start)
-		compressed = self.handle.read(end - start)
-		if len(compressed) != end - start:
-			raise ValueError("Truncated BGZF FASTA")
-		data = gzip.decompress(compressed)
-		if len(data) > 65536 or (
-			block + 1 < len(self._plain_offsets)
-			and len(data) != self._plain_offsets[block + 1] - self._plain_offsets[block]
-		):
-			raise ValueError("BGZF index does not match FASTA blocks")
-		return data
-
-	def _read_bytes(self, offset, length):
-		if not self._compressed:
-			self.handle.seek(offset)
-			return self.handle.read(length)
-		block = bisect_right(self._plain_offsets, offset) - 1
-		parts = []
-		while length:
-			data = self._block(block)
-			within = offset - self._plain_offsets[block]
-			if not 0 <= within < len(data):
-				raise ValueError("FASTA interval exceeds indexed BGZF data")
-			part = data[within : within + length]
-			parts.append(part)
-			offset += len(part)
-			length -= len(part)
-			block += 1
-			if length and block >= len(self._plain_offsets):
-				raise ValueError("Truncated indexed BGZF FASTA")
-		return b"".join(parts)
-
-	def fetch(self, chrom, pos, length):
-		name = {"23": "X", "24": "Y", "25": "MT"}.get(str(chrom), str(chrom))
-		if name not in self.index:
-			name = "chr" + ("M" if name == "MT" else name)
-		size, offset, bases, width = self.index[name]
-		if pos < 1 or length < 1 or pos + length - 1 > size:
-			raise ValueError(f"FASTA interval out of bounds: {chrom}:{pos}+{length}")
-		start = pos - 1
-		byte_start = offset + start // bases * width + start % bases
-		end = start + length - 1
-		byte_end = offset + end // bases * width + end % bases
-		sequence = self._read_bytes(byte_start, byte_end - byte_start + 1)
-		sequence = sequence.replace(b"\n", b"").replace(b"\r", b"").decode().upper()
-		if len(sequence) != length:
-			raise ValueError("FASTA index does not match sequence length")
-		return sequence
-
-	def close(self):
-		if self._compressed:
-			self._block.cache_clear()
-		self.handle.close()
+from contextlib import nullcontext
+import ref_alleles
+from ref_alleles import IndexedFasta, assign_pair, Annotation
 
 
 def normalize(pos, ref, alt, fasta=None, chrom=None):
@@ -211,15 +117,24 @@ def gwas_liftover_run(a):
 	# Reference files are optional for legacy SNV-only use, but mandatory for
 	# preserving sequence-resolved indels. Never interpret a point lift as an
 	# indel lift without checking its full reference interval.
+	add_ref = getattr(a, "add_ref_allele", False)
+	fill_eaf = os.environ.get("FILL_EAF") == "TRUE"
+	if fill_eaf:
+		import frequency
+		eaf_env = dict(os.environ, REF_BUILD=str(a.target_build), QC_PREFIX=str(qc))
 	fasta_paths = []
 	for option, build in (("source_fasta", a.source_build), ("target_fasta", a.target_build)):
 		path = getattr(a, option, None)
 		if not path:
 			candidate = DATA / f"gen/1hgp/{build}/GRCH{build}.fasta.gz"
 			path = str(candidate) if all(Path(str(candidate) + ext).is_file() for ext in ("", ".fai", ".gzi")) else None
+		if add_ref and not path:
+			raise ValueError(f"Missing indexed GRCh{build} FASTA")
 		fasta_paths.append(path)
 	signature = dict(
-		version=5,
+		version=7,
+		eaf=frequency.snapshot(eaf_env) if fill_eaf else None,
+		annotation=identity(ref_alleles.__file__) if add_ref else None,
 		source=identity(src),
 		chain=identity(a.chain),
 		source_build=a.source_build,
@@ -237,7 +152,10 @@ def gwas_liftover_run(a):
 	)
 	if a.replace == "FALSE" and dst.exists() and state.exists():
 		saved = json.loads(state.read_text())
-		if saved.get("signature") == signature and saved.get("output") == identity(dst):
+		reports = [Path(str(qc) + ".ref_allele" + suffix) for suffix in (".tsv", ".review.tsv.gz")]
+		if (saved.get("signature") == signature and saved.get("output") == identity(dst)
+				and (not fill_eaf or all(Path(str(qc)+".eaf"+suffix).is_file() for suffix in (".tsv",".review.tsv.gz")))
+				and (not add_ref or all(p.is_file() and p.stat().st_size for p in reports))):
 			print("Reuse verified liftover: " + str(dst), flush=True)
 			return
 	# Invalidate before work; a failed run must not leave a success state.
@@ -246,18 +164,32 @@ def gwas_liftover_run(a):
 	counts = Counter()
 	by_chr = Counter()
 	source_fasta, target_fasta = [IndexedFasta(p) if p else None for p in fasta_paths]
+	if add_ref:
+		ref_alleles.check_build(source_fasta, a.source_build)
+		ref_alleles.check_build(target_fasta, a.target_build)
 	sequence_rows = {}
+	unresolved_reasons = {}
 	with tempfile.TemporaryDirectory(prefix="liftover.", dir=qc.parent) as temp:
 		work = Path(temp)
 		bed, old = work / "input.bed", work / "input.tsv"
 		opener = gzip.open if str(src).endswith((".gz", ".bgz")) else open
 		with opener(src, "rt") as inp, bed.open("w") as bp, old.open("w") as op:
 			header = inp.readline().rstrip("\r\n").split("\t")
+			# A prior build's REF, ALT and status never travel as literal coordinates.
+			keep = [i for i, field in enumerate(header) if field not in {"REF", "ALT", "REF_STATUS",
+					"EAF_STATUS", "EAF_YGB", "EAF_GNOMAD", "EAF_1KG", "EAF_INPUT"}]
+			orig_eaf = header.index("EAF_INPUT") if "EAF_INPUT" in header else None
+			original_width = len(header)
+			header = [header[i] for i in keep]
 			ci, pi, ai, bi = [header.index(c) for c in ("CHR", "POS", "EA", "NEA")]
 			for n, line in enumerate(inp, 1):
 				row = line.rstrip("\r\n").split("\t")
-				if len(row) != len(header):
+				if len(row) != original_width:
 					raise ValueError(f"Malformed source row {n}")
+				if orig_eaf is not None and fill_eaf:
+					row[keep[header.index("EAF")]] = row[orig_eaf]
+				if original_width != len(keep):
+					row = [row[i] for i in keep]
 				pos = int(row[pi])
 				if pos < 1:
 					raise ValueError(f"Invalid position at row {n}")
@@ -270,10 +202,16 @@ def gwas_liftover_run(a):
 				length = 1
 				if max(len(row[ai]), len(row[bi])) > 1 and source_fasta and target_fasta:
 					pair = id_alleles(row[header.index("SNP")], pos)
-					if pair and set(pair) == {row[ai], row[bi]}:
+					if add_ref:
+						# An ID alone does not prove which end of a shared-prefix indel is REF.
+						r, alt_seq, reason = assign_pair(source_fasta, row[ci], pos, row[ai], row[bi])
+						pair = (r, alt_seq) if r != "NA" else None
+						if not pair:
+							unresolved_reasons[key] = "SOURCE_" + reason
+					if pair and set(pair) == {row[ai].upper(), row[bi].upper()}:
 						ref, alt = pair
 						if source_fasta.fetch(row[ci], pos, len(ref)) == ref:
-							sequence_rows[key] = (ref, alt, row[ai] == ref)
+							sequence_rows[key] = (ref, alt, row[ai].upper() == ref)
 							length = len(ref)
 						else:
 							sequence_rows[key] = "source_reference_mismatch"
@@ -294,6 +232,7 @@ def gwas_liftover_run(a):
 			subprocess.run(["sort", "-T", temp, "-S", "256M", "-k4,4", str(lifted)], stdout=out, env=env, check=True)
 		mapped = work / "mapped.tsv"
 		with (
+			(Annotation(target_fasta, header, qc, a.target_build) if add_ref else nullcontext()) as annotation,
 			ordered.open() as lp,
 			old.open() as op,
 			mapped.open("w") as out,
@@ -362,6 +301,8 @@ def gwas_liftover_run(a):
 					if current and current[3] == previous:
 						raise ValueError("Multiple mappings for the same source variant")
 					continue
+				minor_idx = header.index("MINOR_ALLELE") if "MINOR_ALLELE" in header else None
+				old_pair = (row[ai].upper(), row[bi].upper())
 				seq = sequence_rows.get(key)
 				reject = None
 				new_pos = int(current[1]) + 1
@@ -424,17 +365,20 @@ def gwas_liftover_run(a):
 					row[ai] = row[bi] = "NA"
 					counts["alleles_unresolved"] += 1
 					by_chr[(source_chr, "alleles_unresolved")] += 1
-				try:
-					if current[5] == "-" and not unresolved and not isinstance(seq, tuple):
-						row[ai], row[bi] = reverse_complement(row[ai]), reverse_complement(row[bi])
-						counts["reverse_complemented"] += 1
-					row[ci], row[pi] = chrom(current[0]), str(new_pos)
-					out.write("\t".join(row) + "\n")
-					counts["lifted"] += 1
-					by_chr[(source_chr, "lifted")] += 1
-				except ValueError:
-					counts["unsupported_reverse_allele"] += 1
-					by_chr[(source_chr, "unsupported_reverse_allele")] += 1
+				if current[5] == "-" and not unresolved and not isinstance(seq, tuple):
+					row[ai], row[bi] = reverse_complement(row[ai]), reverse_complement(row[bi])
+					counts["reverse_complemented"] += 1
+				if minor_idx is not None and row[minor_idx].upper() in old_pair:
+					row[minor_idx] = row[(ai,bi)[old_pair.index(row[minor_idx].upper())]]
+				row[ci], row[pi] = chrom(current[0]), str(new_pos)
+				if annotation:
+					resolved = ("NA", "NA", unresolved_reasons[key]) if key in unresolved_reasons else None
+					if isinstance(seq, tuple):
+						resolved = (ref, alt, "EA_IS_REF" if effect_is_ref else "NEA_IS_REF")
+					row = annotation.annotate(row, resolved)
+				out.write("\t".join(row) + "\n")
+				counts["lifted"] += 1
+				by_chr[(source_chr, "lifted")] += 1
 				previous = current[3]
 				current = next(lp, "").split()
 				if current and current[3] == previous:
@@ -447,7 +391,9 @@ def gwas_liftover_run(a):
 		with tmp.open("wb") as out:
 			bg = subprocess.Popen(["bgzip", "-@", "4", "-c"], stdin=subprocess.PIPE, stdout=out)
 			try:
-				bg.stdin.write(("\t".join(header) + "\n").encode())
+				out_header = "\t".join(annotation.output if annotation else header)
+				if not fill_eaf:
+					bg.stdin.write((out_header + "\n").encode())
 				with subprocess.Popen(
 					[
 						"sort",
@@ -465,7 +411,10 @@ def gwas_liftover_run(a):
 					stdout=subprocess.PIPE,
 					env=env,
 				) as sorter:
-					shutil.copyfileobj(sorter.stdout, bg.stdin, 1024 * 1024)
+					if fill_eaf:
+						frequency.run_fill(eaf_env, sorter.stdout, bg.stdin, out_header)
+					else:
+						shutil.copyfileobj(sorter.stdout, bg.stdin, 1024 * 1024)
 					if sorter.wait():
 						raise RuntimeError("Coordinate sort failed")
 				bg.stdin.close()
@@ -509,6 +458,12 @@ def gwas_liftover_run(a):
 			fasta.close()
 	Path(str(src) + ".grch").write_text(str(a.source_build) + "\n")
 	Path(str(dst) + ".grch").write_text(str(a.target_build) + "\n")
+	if not fill_eaf:
+		for suffix in (".tsv", ".review.tsv.gz"):
+			Path(str(qc) + ".eaf" + suffix).unlink(missing_ok=True)
+	if not add_ref:
+		for suffix in (".tsv", ".review.tsv.gz"):
+			Path(str(qc) + ".ref_allele" + suffix).unlink(missing_ok=True)
 	Path(str(qc) + ".grch").write_text(str(a.target_build) + "\n")
 	state.write_text(json.dumps(dict(signature=signature, output=identity(dst), counts=counts), indent=2))
 	print("Liftover completed: " + json.dumps(counts), flush=True)
@@ -520,6 +475,7 @@ def gwas_liftover_cli():
 		p.add_argument("--" + name, required=True)
 	p.add_argument("--liftOver", default="liftOver")
 	p.add_argument("--source-fasta", help="Indexed source FASTA for sequence-resolved indels")
+	p.add_argument("--add-ref-allele", action="store_true")
 	p.add_argument("--target-fasta", help="Indexed target FASTA for validation and left alignment")
 	p.add_argument("--source-build", type=int, choices=(37, 38), required=True)
 	p.add_argument("--target-build", type=int, choices=(37, 38), required=True)
