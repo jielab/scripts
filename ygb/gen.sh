@@ -40,13 +40,14 @@ Main options:
     --dir-runtime DIR  liftOver work root [ANALYSIS_ROOT/ygb/gen/liftOver]
     --chain-file FILE  Liftover chain
     --data NAME  liftOver: process NAME.pvar with matching .pgen/.psam (e.g. ancient)
-    --chr all|CSV  Available 1-22,X PVARs (default), or e.g. 20 or X,XY.
+    --chr all|CSV  Available 1-22,X PVARs by default. Explicit list: 1-22,X,XY,Y,MT.
     liftOver requires --dir-in DIR --dir-out DIR, one dataset per invocation.
     For UKB 37/hap, 37/typ or 37/imp, specify the matching 38 output directory.
-    Omit --chr to process available chromosomes 1-22 and X, or select e.g. --chr X,XY.
+    Omit --chr for default selection or specify e.g. --chr X,XY.
     Defaults: IMP_FASTA37 / IMP_FASTA38 in 1hgp, IMP_CHAIN_DIR in files/liftOver; see IMPUTE.md.
     --ref-fasta FILE  Indexed GRCh38 FASTA [${DIR_GEN}/1hgp/38/GRCH38.fasta.gz]
-    UKB 37->38: retain row order and failed POS=-1. hap/typ recode PGEN only for allele swaps.
+    UKB 37->38: preserve variant order, IDs and allele order. Unmapped POS=-1.
+    Link PGEN and PSAM to 37. REF is not normalized to the target FASTA.
     imp and generic projections retain genotype coding. PSAM is shared with the source.
     --input FILE --label NAME  PGS input and label
     --export-allele FILE  SNP export counted alleles (variant ID and allele)
@@ -110,7 +111,9 @@ Examples:
   ./gen.sh liftOver --dir-in "$DIR_GEN/ygb/37/imp" --dir-out "$DIR_GEN/ygb/38/imp"
   ./gen.sh liftOver --chr X,XY --dir-in "$DIR_GEN/ygb/37/hap" --dir-out "$DIR_GEN/ygb/38/hap"
 
-Use --chr all (default) for available chr1-22 and chrX PVARs in the specified directory.
+UKB 37->38: --chr all (default) includes only available chr1-22 and chrX.
+Use --chr 1-22,X,XY,Y,MT to include XY, Y and MT when all inputs exist.
+Keep input IDs and allele order. Link PGEN and PSAM to 37. Failed positions stay -1.
 Jobs, QC and temporary files are under ANALYSIS_ROOT/ygb/gen/liftOver.
 Use --dry-run to inspect jobs, or --wait TRUE to wait for completion.
 For a different PFILE use --dir-in DIR --dir-out DIR [--data BASENAME].
@@ -1950,9 +1953,20 @@ while [[ $# -gt 0 ]]; do
                 continue
             fi
 			[[ $lift_chr != ,* && $lift_chr != *, && $lift_chr != *,,* ]] || { echo "ERROR: empty chromosome" >&2; exit 2; }
-            IFS=, read -ra lift_chrs <<< "$lift_chr"
+            IFS=, read -ra lift_parts <<< "$lift_chr"
+            lift_chrs=()
+            for part in "${lift_parts[@]}"; do
+                part=${part#chr}
+                if [[ $part =~ ^([1-9]|1[0-9]|2[0-2])-(chr)?([1-9]|1[0-9]|2[0-2])$ ]]; then
+                    lo=${BASH_REMATCH[1]}
+                    hi=${BASH_REMATCH[3]}
+                    (( lo <= hi )) || { echo "ERROR: descending --chr range: $part" >&2; exit 2; }
+                    for ((n=lo; n<=hi; n++)); do lift_chrs+=("$n"); done
+                else
+                    lift_chrs+=("$part")
+                fi
+            done
             for i in "${!lift_chrs[@]}"; do
-                lift_chrs[i]=${lift_chrs[i]#chr}
                 [[ ${lift_chrs[i]} =~ ^([1-9]|1[0-9]|2[0-6]|X|X\.male|Y|XY|MT|M)$ ]] || { echo "ERROR: invalid --chr: ${lift_chrs[i]}" >&2; exit 2; }
                 for ((j=0; j<i; j++)); do
                     [[ ${lift_chrs[j]} != "${lift_chrs[i]}" ]] || { echo "ERROR: repeated chromosome: ${lift_chrs[i]}" >&2; exit 2; }
@@ -2075,6 +2089,10 @@ if [[ $task == liftover ]]; then
     fi
     if [[ ${ukb_group:-} =~ ^(hap|typ|imp)$ ]]; then
         dir_runtime=$(realpath -m -- "${dir_runtime:-$ANALYSIS_ROOT/ygb/gen/liftOver}")
+        if [[ $dir_runtime == "$source_build" || $dir_runtime == "$source_build/"* ]]; then
+            echo 'ERROR: liftOver runtime must be outside the read-only 37 directory' >&2
+            exit 2
+        fi
         repair_env=$(realpath -m -- "${IMP_ENV:-/work/sph-huangj/.conda/envs/ygb-impute}")
         export IMP_DATA=$repair_data IMP_ENV=$repair_env
         YGB_PYTHON=$repair_env/bin/python

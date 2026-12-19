@@ -1,4 +1,4 @@
-"""Build GRCh38 UKB PFILE views from GRCh37 with genotype-safe allele calibration."""
+"""Build GRCh38 UKB PFILE views from GRCh37 without changing allele order."""
 
 import argparse
 import fcntl
@@ -7,14 +7,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
-from lift_layout import (EXTS, archive_old_item, archive_old_jobs, archive_previous_view,
-                         link_or_copy, publish_pfile, recover)
+from lift_layout import EXTS, archive_previous_view, link_or_copy, publish_pfile, recover
 from project import Reference, batches, chromosome, part, project
 
 PRIMARY = {"chr"+c for c in [*map(str, range(1, 23)), "X", "Y", "MT"]}
@@ -26,29 +24,12 @@ def companion(prefix, ext):
     return prefix.parent / (prefix.name + "." + ext)
 
 
-def sample_ids(path):
-    with path.open() as src:
-        for line in src:
-            if not line.startswith("##"):
-                break
-        cols = line.lstrip("#").split()
-        iid = cols.index("IID")
-        fid = cols.index("FID") if "FID" in cols else None
-        sid = cols.index("SID") if "SID" in cols else None
-        for line in src:
-            fields = line.split()
-            yield (fields[fid] if fid is not None else "0", fields[iid],
-                   fields[sid] if sid is not None else "0")
-
-
 def signatures(files):
     return [(str(p.resolve(strict=True)), p.stat().st_size, p.stat().st_mtime_ns) for p in files]
 
 
-def read_header(reader, out37, out38):
+def read_header(reader, out38):
     for line in reader:
-        if out37:
-            out37.write(line)
         if not line.startswith(("##contig=", "##reference=", "##assembly=")):
             out38.write(line)
         if not line.startswith("##"):
@@ -59,7 +40,8 @@ def read_header(reader, out37, out38):
     raise ValueError("Empty PVAR")
 
 
-def calibrate(fields, source, group, stem, info, stats):
+def source_span(fields, source, group, stem):
+    """Use FASTA to choose a mapping span only. Never reorder PVAR alleles."""
     label, bp, _, ref, alt = fields[:5]
     pos = int(bp)
     chrom = chromosome(label)
@@ -72,49 +54,22 @@ def calibrate(fields, source, group, stem, info, stats):
     seq = source.sequence(chrom)
     start = pos - 1
     ref_ok = seq.startswith(ref.encode(), start)
-    flip = False
-    if group != "imp" and alt != ref and DNA.fullmatch(alt):
-        alt_ok = seq.startswith(alt.encode(), start)
-        if ref_ok == alt_ok:
-            return label, -1, False
-        flip = alt_ok
-        if flip and info is not None and fields[info] not in (".", "PR"):
-            # Allele-specific annotations cannot be moved to the other allele unchanged.
-            stats["annotated_swap_masked"] += 1
-            return label, -1, False
-    elif not ref_ok or ref == alt:
+    alt_ok = bool(alt != ref and DNA.fullmatch(alt) and seq.startswith(alt.encode(), start))
+    # Preserve the established REF span for imputed indels with shared prefixes.
+    # For hap/typ neither a double match nor a missing match fixes a unique span.
+    if ref == alt or (not ref_ok and not alt_ok) or (ref_ok and alt_ok and group != "imp"):
         return label, -1, False
+    use_alt = not ref_ok and alt_ok
     if chrom == "chrX":
         region = part("37", pos)
         code = label.removeprefix("chr")
-        if (region != part("37", pos + len(alt if flip else ref) - 1)
+        if (region != part("37", pos + len(alt if use_alt else ref) - 1)
                 or (code in ("XY", "25") and region == "X")
                 or (code in ("PAR1", "PAR2") and code != region)
                 or (group == "hap" and stem.split(".")[0] == "chrX" and region != "X")):
             return label, -1, False
         label = region
-    return label, pos, flip
-
-
-def recode(src, tmp, dest, args):
-    out = tmp/"recoded"
-    cmd = ["plink2", "--pgen", companion(src, "pgen"), "--psam", companion(src, "psam"),
-           "--pvar", tmp/"indexed.pvar", "--threads", str(args.threads), "--memory", str(args.memory),
-           "--ref-allele", "force", tmp/"swap.tsv", "2", "1", "--make-pgen", "--out", out]
-    subprocess.run(cmd, check=True)
-    with (dest/"37.pvar").open() as expected, out.with_suffix(".pvar").open() as actual:
-        variants = (line.split() for line in actual if not line.startswith("#"))
-        targets = (line.split() for line in expected if not line.startswith("#"))
-        for i, (v, target) in enumerate(zip(variants, targets, strict=True), 1):
-            if v[:3] != ["1", str(i), f"v{i}"] or v[3:5] != target[3:5]:
-                raise ValueError(f"{src}: PLINK changed variant order or alleles at row {i}")
-    for a, b in zip(sample_ids(companion(src, "psam")), sample_ids(out.with_suffix(".psam")), strict=True):
-        if a != b:
-            raise ValueError(f"{src}: PLINK changed sample order")
-    out.with_suffix(".pgen").replace(dest/"data.pgen")
-    out.with_suffix(".log").replace(dest/"plink.log")
-    if companion(out, "pgen.pgi").exists():
-        companion(out, "pgen.pgi").replace(dest/"data.pgen.pgi")
+    return label, pos, use_alt
 
 
 def make_generation(args, group, src, tmp, dest, sources, fingerprint):
@@ -124,20 +79,13 @@ def make_generation(args, group, src, tmp, dest, sources, fingerprint):
         def output(path):
             return stack.enter_context(path.open("w"))
         b38 = output(dest/"38.pvar")
-        b37 = indexed = swaps = None
-        if group != "imp":
-            b37 = output(dest/"37.pvar")
-            indexed = output(tmp/"indexed.pvar")
-            indexed.write("#CHROM\tPOS\tID\tREF\tALT\n")
-            swaps = output(tmp/"swap.tsv")
         srcfile = stack.enter_context(companion(src, "pvar").open())
-        header = read_header(srcfile, b37, b38)
+        header = read_header(srcfile, b38)
         info = header.index("INFO") if "INFO" in header else None
         same_mt = None
         for block in batches(srcfile):
             fields = [line.split() for line in block]
             sites = []
-            metadata = []
             for row in fields:
                 if len(row) != len(header):
                     raise ValueError(f"{src}: PVAR field count disagrees with header")
@@ -153,34 +101,24 @@ def make_generation(args, group, src, tmp, dest, sources, fingerprint):
                         same_mt = (hashlib.md5(seq).hexdigest() == "c68f52674c9fb33aef52dcf399755519"
                                    and seq == sources[1].sequence("chrMT"))
                 if chromosome(row[0]) == "chrMT" and not same_mt:
-                    label, p37, flip = row[0], -1, False
+                    label, p37, use_alt = row[0], -1, False
                 else:
-                    label, p37, flip = calibrate(row, sources[0], group, src.name, info, stats)
-                ref = row[4] if flip else row[3]
-                sites.append((label, p37, ref))
-                metadata.append(flip)
+                    label, p37, use_alt = source_span(row, sources[0], group, src.name)
+                span = row[4] if use_alt else row[3]
+                sites.append((label, p37, span))
+                stats["alt_span"] += use_alt
             coords = project(sites, args.chain, sources[1], tmp, "38", policy)
-            for row, (label, p37, ref), p38, flip in zip(fields, sites, coords, metadata, strict=True):
+            for row, (label, p37, span), p38 in zip(fields, sites, coords, strict=True):
                 if same_mt and chromosome(label) == "chrMT" and p37 > 0:
                     p38 = p37
                 stats["rows"] += 1
-                if indexed is not None:
-                    i = stats["rows"]
-                    print(1, i, f"v{i}", row[3], row[4], sep="\t", file=indexed)
-                    if flip:
-                        print(f"v{i}", ref, sep="\t", file=swaps)
-                        row[3], row[4] = row[4], row[3]
-                        if info is not None and row[info] == "PR":
-                            row[info] = "."
-                    row[1] = str(p37)
-                    print(*row, sep="\t", file=b37)
-                # END is coordinate-dependent. Only a verified full REF span can be transferred.
+                # END follows the validated reference span, independent of allele order.
                 if info is not None and "END=" in row[info]:
                     entries = []
                     for item in row[info].split(";"):
                         if item.startswith("END="):
-                            if p38 > 0 and item == f"END={p37 + len(ref) - 1}":
-                                entries.append(f"END={p38 + len(ref) - 1}")
+                            if p38 > 0 and item == f"END={p37 + len(span) - 1}":
+                                entries.append(f"END={p38 + len(span) - 1}")
                             else:
                                 p38 = -1
                         else:
@@ -189,92 +127,30 @@ def make_generation(args, group, src, tmp, dest, sources, fingerprint):
                 row[1] = str(p38)
                 print(*row, sep="\t", file=b38)
                 stats["verified37"] += p37 > 0
-                stats["swapped"] += flip
                 stats["verified38"] += p38 > 0
                 if p38 > 0 and label in ("X", "PAR1", "PAR2"):
                     stats[f"verified38_{label}"] += 1
     if not stats["rows"]:
         raise ValueError(f"{src}: empty PVAR")
-    if stats["swapped"]:
-        recode(src, tmp, dest, args)
-    else:
-        for ext in ("pgen", "pgen.pgi"):
-            path = companion(src, ext)
-            if path.exists():
-                (dest/("data."+ext)).symlink_to(os.path.relpath(path, dest))
-    (dest/"data.psam").symlink_to(os.path.relpath(companion(src, "psam"), dest))
+    for ext in ("pgen", "psam", "pgen.pgi"):
+        path = companion(src, ext)
+        if ext != "pgen.pgi" or path.exists():
+            (dest/("data."+ext)).symlink_to(os.path.relpath(path, dest))
     stats["masked38"] = stats["rows"] - stats["verified38"]
     (dest/"qc.tsv").write_text("metric\tcount\n"+"".join(
         f"{key}\t{stats[key]}\n" for key in ("rows", "verified37", "swapped", "verified38",
-            "masked38", "verified38_X", "verified38_PAR1", "verified38_PAR2", "annotated_swap_masked")))
+            "masked38", "verified38_X", "verified38_PAR1", "verified38_PAR2", "alt_span")))
     (dest/"fingerprint.json").write_text(json.dumps(fingerprint, indent=2)+"\n")
 
 
-def reusable_legacy(src, group, data, raw_files, dependencies):
-    """Recognize the receipt format and calculation shipped in ygb_HPC_lift_impute."""
-    root = data/(group+"-lift")/src.name
-    current = root/"current"
-    if not current.is_symlink() or not re.fullmatch(r"[0-9a-f]{64}", os.readlink(current)):
-        return None
-    generation = root/os.readlink(current)
-    if generation.is_symlink() or not (generation/"fingerprint.json").is_file():
-        return None
-    try:
-        previous = json.loads((generation/"fingerprint.json").read_text())
-        if hashlib.sha256(json.dumps(previous).encode()).hexdigest() != generation.name:
-            return None
-        # Previous receipts have file stats, not source hashes. Only accept the two
-        # calculation files from the preceding distributed archive (tar stores seconds).
-        release_files = {"hap_lift.py": (16988, 1797000121), "project.py": (7215, 1796999770)}
-        seen = set()
-        external = []
-        for path, size, ns in previous:
-            name = Path(path).name
-            if name in release_files:
-                if (size, ns // 1_000_000_000) != release_files[name]:
-                    return None
-                seen.add(name)
-            else:
-                external.append((path, size, ns))
-        if seen != release_files.keys() or external != signatures([*raw_files, *dependencies]):
-            return None
-        qc = dict(line.split("\t") for line in (generation/"qc.tsv").read_text().splitlines()[1:])
-        total, mapped, swapped = (int(qc[k]) for k in ("rows", "verified38", "swapped"))
-        if total <= 0 or int(qc["masked38"]) != total-mapped or not 0 <= swapped <= total:
-            return None
-        if swapped and not (generation/"plink.log").is_file():
-            return None
-        if (generation/"data.pgen").samefile(companion(src, "pgen")) != (swapped == 0):
-            return None
-        if not (generation/"data.psam").samefile(companion(src, "psam")):
-            return None
-        expected = ["data.pgen", "data.psam", "38.pvar", "qc.tsv"]
-        if group != "imp":
-            expected.append("37.pvar")
-        if not all((generation/f).stat().st_size > 0 for f in expected):
-            return None
-        # Confirm row and allele correspondence before promoting the previous PGEN/PVAR.
-        with companion(src, "pvar").open() as original, (generation/"38.pvar").open() as lifted:
-            left = (line.split()[:5] for line in original if not line.startswith("#"))
-            right = (line.split()[:5] for line in lifted if not line.startswith("#"))
-            rows = positive = flips = 0
-            for a, b in zip(left, right, strict=True):
-                if a[0] != b[0] or a[2] != b[2]:
-                    return None
-                if a[3:] != b[3:]:
-                    if a[3:] != b[3:][::-1]:
-                        return None
-                    flips += 1
-                p = int(b[1])
-                if p < 1 and p != -1:
-                    return None
-                rows += 1
-                positive += p > 0
-            if (rows, positive, flips) != (total, mapped, swapped):
-                return None
-        return generation
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
-        return None
+def check_links(src, output):
+    for ext in ("pgen", "psam", "pgen.pgi"):
+        raw, view = companion(src, ext), companion(output, ext)
+        if ext == "pgen.pgi" and not raw.exists() and not os.path.lexists(view):
+            continue
+        if not view.is_symlink() or not view.is_file() or not view.samefile(raw):
+            return False
+    return True
 
 
 def output_stamps(prefix):
@@ -295,6 +171,9 @@ def publish(args):
     output = data/"38"/group/stem
     if (output.parent/".chm-imputation.json").exists():
         raise ValueError(f"Refusing to replace phased imputation at {output.parent}")
+    for directory in (output.parent.resolve(), runtime.resolve()):
+        if directory.is_relative_to((data/"37").resolve()):
+            raise ValueError(f"Output and runtime must be outside build 37: {directory}")
     if output.parent.resolve() == src.parent.resolve():
         raise ValueError("Source and destination directories coincide")
     state = runtime/group/"state"/stem
@@ -306,7 +185,7 @@ def publish(args):
     refs = [args.source_fasta, args.target_fasta]
     deps = [*refs, *(Path(str(r)+".fai") for r in refs), args.chain]
     deps.extend(Path(str(r)+".gzi") for r in refs if str(r).endswith((".gz", ".bgz", ".bgzf")))
-    for name in ("plink2", "samtools", os.environ.get("LIFTOVER_BIN", "liftOver")):
+    for name in ("samtools", os.environ.get("LIFTOVER_BIN", "liftOver")):
         binary = shutil.which(name)
         if binary is None:
             raise FileNotFoundError(name)
@@ -326,22 +205,19 @@ def publish(args):
         recover(output.parent, stem)
         inputs = [*raw, *deps, Path(__file__), Path(__file__).with_name("project.py")]
         stamps = signatures(inputs)
-        key = hashlib.sha256(json.dumps(stamps).encode()).hexdigest()
+        key = hashlib.sha256(b"position-only-v1:" + json.dumps(stamps).encode()).hexdigest()
         receipt = state/"complete.json"
         last = json.loads(receipt.read_text()) if receipt.is_file() else {}
-        if last.get("inputs") == key and last["outputs"] == output_stamps(output) and (state/"qc.tsv").is_file():
+        if (last.get("inputs") == key and check_links(src, output)
+                and last.get("outputs") == output_stamps(output) and (state/"qc.tsv").is_file()):
             action = "Already complete"
         else:
-            generation = reusable_legacy(src, group, data, raw, deps)
             with tempfile.TemporaryDirectory(dir=state) as work:
                 tmp = Path(work)
-                if generation is None:
-                    action = "Projected"
-                    generation = tmp/"stage"
-                    generation.mkdir()
-                    make_generation(args, group, src, tmp, generation, [Reference(p) for p in refs], stamps)
-                else:
-                    action = "Reused verified previous result"
+                action = "Projected (original allele order)"
+                generation = tmp/"stage"
+                generation.mkdir()
+                make_generation(args, group, src, tmp, generation, [Reference(p) for p in refs], stamps)
                 if signatures(inputs) != stamps:
                     raise ValueError(f"Inputs changed during liftOver: {src}")
                 if not receipt.exists():
@@ -355,13 +231,11 @@ def publish(args):
                     else:
                         (state/name).unlink(missing_ok=True)
                 stamps_out = output_stamps(output)
-                if stamps_out is None:
+                if stamps_out is None or not check_links(src, output):
                     raise ValueError(f"Incomplete output: {output}")
                 record = tmp/"complete"
                 record.write_text(json.dumps({"inputs": key, "outputs": stamps_out, "action": action})+"\n")
                 os.replace(record, receipt)
-        archive_old_item(data, group, stem, runtime)
-        archive_old_jobs(data, runtime)
     print(f"{action}: {output}.pvar; QC {state}/qc.tsv", flush=True)
 
 
