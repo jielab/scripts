@@ -1,4 +1,4 @@
-"""Check PLINK genotype recoding and strict position-only projection on tiny chromosomes."""
+"""Check PLINK genotype recoding through both reference builds."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,7 +9,7 @@ import unittest
 HELPERS = Path(__file__).resolve().parents[1] / "f"
 
 
-@unittest.skipUnless(all(shutil.which(x) for x in ("plink2","liftOver","samtools")), "requires PLINK 2, liftOver and samtools")
+@unittest.skipUnless(all(shutil.which(x) for x in ("plink2","liftOver")), "requires PLINK 2 and liftOver")
 class RefAlleleTest(unittest.TestCase):
     def test_recoding_and_lift(self):
         def run(*cmd):
@@ -21,7 +21,7 @@ class RefAlleleTest(unittest.TestCase):
             for build, seq in ((37, "TGTTCAGTCGGG"), (38, "TATTCAGTCGGG")):
                 fa = root / f"{build}.fa"
                 fa.write_text(">chr20\n" + seq + "\n")
-                run("samtools", "faidx", fa)
+                Path(str(fa)+".fai").write_text("chr20\t12\t7\t12\t13\n")
             vcf = inp/"chr20.vcf"
             vcf.write_text(
                 '##fileformat=VCFv4.2\n##contig=<ID=chr20,length=12>\n'
@@ -57,12 +57,15 @@ class RefAlleleTest(unittest.TestCase):
                 return [x.split() for x in path.read_text().splitlines() if not x.startswith("#")]
             a,b = read(37), read(38)
             self.assertEqual([x[3] for x in a], ["T","G","C","AG","G"])
-            self.assertEqual([x[2:5] for x in a], [x[2:5] for x in b])
-            self.assertEqual([x[1] for x in b], ["1","-1","5","-1","7"])
+            self.assertEqual([x[2] for x in a], [x[2] for x in b])
+            self.assertEqual([x[1] for x in b], ["1","2","5","6","7"])
+            self.assertEqual([x[3] for x in b], ["T","A","C","AG","G"])
+            run("plink2","--pfile",root/"38/typ/chr20","--export","vcf","id-paste=iid","--out",root/"check38")
+            self.assertEqual(calls(vcf),calls(root/"check38.vcf"))
             for ext in ("pgen","psam"):
                 name = "chr20." + ext
                 f = root/"38"/"typ"/name
-                self.assertTrue(f.is_symlink() and f.samefile(aligned/name))
+                self.assertTrue(f.is_file() and not f.is_symlink() and not f.samefile(aligned/name))
 
 
 if __name__ == "__main__":

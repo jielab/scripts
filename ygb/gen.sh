@@ -12,7 +12,7 @@ Modules:
     make-pfile  Convert VCF/BGEN/BED to PGEN
     ref-allele  Align chromosome files to FASTA with PLINK 2 and audit retained sites
     lift-bed    Convert compressed BED interval coordinates
-    lift-gen    Convert genotype coordinates
+    lift-gen    Build independent GRCh38 UKB genotypes from REF-aligned GRCh37 PFILEs
     pgs       Calculate polygenic scores
     snp       Extract selected variants
     apoe      Derive APOE genotypes
@@ -56,10 +56,11 @@ Main options:
     Omit --chr for default selection or specify e.g. --chr X,XY.
     Defaults: IMP_FASTA37 / IMP_FASTA38 in 1hgp, IMP_CHAIN_DIR in files/liftOver; see f/ref_paths.sh.
     --ref-fasta FILE  Indexed GRCh38 FASTA [${DIR_GEN}/1hgp/38/GRCH38.fasta.gz]
-    UKB 37->38: preserve variant order, IDs and allele order. Unmapped POS=-1.
-    Link PGEN and PSAM to 37. Aligned inputs require matching source and target REF.
-    No allele swaps during projection. Unaligned legacy inputs retain the span policy.
-    imp and generic projections retain genotype coding. PSAM is shared with the source.
+    UKB 37->38: first run ref-allele and keep ref_qc. The new PGEN, PVAR and PSAM
+    are independent. Verify REF on both assemblies, recode with PLINK 2 and sort.
+    Keep original IDs and sample order. Rejected rows are only in the QC report.
+    See DIR_RUNTIME/GROUP/state/chr*/{qc.tsv,mapping.tsv.gz,rejected.tsv.gz}.
+    Unrelated generic --data projections keep their existing position-only convention.
     --input FILE --label NAME  PGS input and label
     --export-allele FILE  SNP export counted alleles (variant ID and allele)
     --dir-pgs-pfile DIR  PGS genotypes [${DIR_GEN}/ygb/37/imp]
@@ -132,7 +133,9 @@ Examples:
 
 UKB 37->38: omitting --chr selects available chr1-22 and chrX. --chr all includes available extra sets.
 Use --chr 1-22,X,XY,Y,MT to include XY, Y and MT when all inputs exist.
-Keep input IDs and allele order. Link PGEN and PSAM to 37. Failed positions stay -1.
+For UKB, run ref-allele first and keep 37/GROUP/ref_qc. Use a clean 38/GROUP directory.
+Independent, coordinate-sorted PFILEs preserve IDs and sample order. PLINK 2 recodes
+REF switches, including phase and dosage. Review excluded rows in rejected.tsv.gz.
 Jobs, QC and temporary files are under ANALYSIS_ROOT/ygb/gen/liftOver.
 Use --dry-run to inspect jobs, or --wait TRUE to wait for completion.
 For a different PFILE use --dir-in DIR --dir-out DIR [--data BASENAME].
@@ -1297,7 +1300,7 @@ first_task=${1:-}
 if [[ ${first_task,,} == lift-gen ]]; then
     for flag in "$@"; do
         case "${flag%/}" in */37/hap|*/37/typ|*/37/imp|37/hap|37/typ|37/imp)
-            set -- --cores "${YGB_THREADS:-4}" --memory-gb "${YGB_MEMORY_GIB:-16}" "$@"
+            set -- --cores "${YGB_THREADS:-20}" --memory-gb "${YGB_MEMORY_GIB:-80}" "$@"
             break ;;
         esac
     done
@@ -1449,6 +1452,10 @@ dispatch_ukb_lift() {
         for ext in pvar pgen psam; do
             [[ -s ${pv%.pvar}.$ext ]] || { echo "ERROR: missing ${pv%.pvar}.$ext" >&2; return 1; }
         done
+        [[ -s "$dir/ref_qc/$stem/complete.json" ]] || {
+            echo "ERROR: Run ref-allele first. Keep $dir/ref_qc/$stem/complete.json with the corrected files." >&2
+            return 1
+        }
     done
     if (( YGB_EXECUTE )); then
         ygb_worker_runtime
@@ -2139,8 +2146,12 @@ if [[ $task == lift-gen ]]; then
         source_build=${dir_in%/*}
         repair_data=${source_build%/*}
         if [[ $source_build == "$repair_data/37" && $ukb_group =~ ^(hap|typ|imp)$ &&
-              ${dir_out%/*} == "$repair_data/38" && ${dir_out##*/} =~ ^(hap|typ|imp)$ && ${dir_out##*/} != "$ukb_group" ]]; then
-            echo "ERROR: --dir-in selects $ukb_group but --dir-out selects ${dir_out##*/}" >&2
+              $dir_out != "$repair_data/38/$ukb_group" ]]; then
+            echo "ERROR: Use --dir-out $repair_data/38/$ukb_group to build independent UKB genotypes." >&2
+            exit 2
+        fi
+        if [[ $source_build == "$repair_data/37" && $ukb_group =~ ^(hap|typ|imp)\.NEW$ ]]; then
+            echo "ERROR: review ref_qc and switch the complete .NEW directory to its canonical name first." >&2
             exit 2
         fi
         if [[ $source_build != "$repair_data/37" || $dir_out != "$repair_data/38/$ukb_group" ]]; then ukb_group=; fi
@@ -2159,7 +2170,7 @@ if [[ $task == lift-gen ]]; then
         YGB_PYTHON=$repair_env/bin/python
         [[ -x $YGB_PYTHON ]] || { echo "Run ./install.sh env first: missing $YGB_PYTHON" >&2; exit 1; }
         export PYTHON_BIN=$YGB_PYTHON SHARED_PYTHON=$YGB_PYTHON
-        OS_PATH_KEYS+=(PYTHON_BIN SHARED_PYTHON IMP_DATA IMP_ENV IMP_FASTA37 IMP_FASTA38 IMP_CHAIN_DIR)
+        OS_PATH_KEYS+=(PYTHON_BIN SHARED_PYTHON IMP_DATA IMP_ENV IMP_FASTA37 IMP_FASTA38 IMP_CHAIN_DIR PLINK2_BIN)
         for ref in "$IMP_FASTA37" "$ref_fasta"; do
             [[ -s $ref && -s $ref.fai ]] || { echo "Missing FASTA or .fai: $ref" >&2; exit 1; }
             case $ref in *.gz|*.bgz|*.bgzf) [[ -s $ref.gzi ]] || { echo "Missing $ref.gzi" >&2; exit 1; } ;; esac

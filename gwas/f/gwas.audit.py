@@ -98,9 +98,8 @@ def audit(phe, fam, psam=None, pvar=None, build='37', sex='all', keep=None):
                 row = line.split(); chrom = row[ci].upper(); pos = int(row[pi])
                 if chrom not in ('X', '23', 'XY', '25', 'PAR1', 'PAR2'):
                     raise ValueError('chrX PVAR contains non-X/PAR chromosome labels; do not combine Y with X')
-                # gen.sh lift-gen preserves PGEN row order and marks failed
-                # mappings with -1. PLINK excludes these rows from the shared
-                # .acount/.extract, so they are not tested in REGENIE Step 2.
+                # A position-only input may have negative coordinates. Independent
+                # YGB GRCh38 PFILEs instead omit rejected mappings altogether.
                 if pos == -1:
                     unmapped_positions += 1
                     continue
