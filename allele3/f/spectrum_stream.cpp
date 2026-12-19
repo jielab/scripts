@@ -1,0 +1,140 @@
+// Sorted three-way merge. Reuse the production VCF reader and Number=A parser.
+#define main legacy_atlas_entry
+#include "avi_stream.cpp"
+#undef main
+#include <random>
+#include <numeric>
+#include <tuple>
+#include <set>
+#include <array>
+#include <limits>
+using Key=tuple<string,int,int,int,string>;
+struct Cell{long n=0,scored=0,high=0;double logaf=0,sum=0,sq=0;};
+map<Key,Cell> bins;
+map<string,long> qc;
+const vector<double> cuts={1e-6,3e-6,1e-5,3e-5,.0001,.0003,.001,.003,.01,.03,.10,.30,.50};
+bool base(const string&s){return s.size()==1 && string("ACGT").find(s)!=string::npos;}
+struct Alt{string b;double f;long ac,an;};
+struct Track{
+ Reader z; string chrom,name; map<string,int> col; vector<string> v; int pcol;
+ long pos=0;
+ Track(string fn,string c,string group):z(fn),chrom(c),name(group){
+  string s;if(!z.line(s))throw runtime_error("Empty summary");
+  auto h=split(s,'\t');for(size_t i=0;i<h.size();i++)col[h[i]]=i;
+  pcol=col.at("population");next();
+ }
+ const string& field(const string&k){return v.at(col.at(k));}
+ void next(){
+  string s;while(z.line(s)){
+   size_t j=0;for(int i=0;i<pcol;i++){j=s.find('\t',j);if(j==string::npos)throw runtime_error("Short summary");++j;}
+   if(s.compare(j,4,"ALL\t"))continue;
+   // The evidence annotation columns at the end are not needed.
+   size_t end=j;for(int i=0;i<23 && end!=string::npos;i++){end=s.find('\t',end);if(end!=string::npos)++end;}
+   v=split(s.substr(0,end),'\t');
+   long p=stol(field("pos"));
+   if(p<=pos||canonical(field("chrom"))!=chrom)throw runtime_error("Summary chromosome, order or uniqueness failure");
+   pos=p;qc[name+"_positions"]++;return;
+  }pos=numeric_limits<long>::max();
+ }
+ vector<Alt> decode(){
+  const string&r=field("ref");if(!base(r)){qc[name+"_bad_ref"]++;return {};}
+  if(field("alts").empty()||field("alts")=="."){qc[name+"_no_alt"]++;return {};}
+  auto a=split(field("alts"),',');bool g=name=="gnomad";
+  auto b=split(field(g?"alt_acs":"alt_afs"),',');auto n=split(field("alt_ans"),',');
+  if(a.size()!=b.size()||(g&&n.size()!=a.size()))throw runtime_error("Misaligned summary ALT fields");
+  vector<Alt> out;set<string> seen={r};
+  for(size_t i=0;i<a.size();++i){
+   if(!base(a[i])||!seen.insert(a[i]).second){qc[name+"_invalid_site"]++;return {};}
+   auto na=[](string u){return u=="NA"||u.empty()||u=="."||u=="None";};
+   if(na(b[i])||(g&&na(n[i]))){qc[name+"_unknown_excluded"]++;return {};}
+   long ac=g?stol(b[i]):0,an=g?stol(n[i]):0;
+   if(g&&(ac<0||an<=0||ac>an)){qc[name+"_invalid_count"]++;return {};}
+   double f=g?double(ac)/an:stod(b[i]);
+   if(f<0||f>1||!isfinite(f))throw runtime_error("AF outside [0,1]");
+   if(f>0)out.push_back({a[i],f,ac,an});
+  }
+  sort(out.begin(),out.end(),[](Alt a,Alt b){return a.f>b.f;});
+  if(out.empty())return {};
+  for(size_t i=1;i<out.size();i++)if(out[i].f==out[i-1].f){qc[name+"_AF_tie_excluded"]++;return {};}
+  return out;
+ }
+};
+int main(int argc,char**argv){try{
+ if(argc!=7)throw runtime_error("chrom gnomad allofus atlas outdir sample_cap");
+ string chrom=canonical(argv[1]),d=argv[5];
+ Track gn(argv[2],chrom,"gnomad"),ao(argv[3],chrom,"allofus");
+ Reader z(argv[4]);string s;long last=0;bool header=false;
+ long cap=stol(argv[6]);if(cap<1)throw runtime_error("invalid cap");
+ array<vector<string>,4> sample;long eligible[4]={};
+ mt19937_64 rng(7122026+accumulate(chrom.begin(),chrom.end(),0UL,[](unsigned long x,char c){return 31*x+c;}));
+ auto merge=[&](long p,const string&ref,const map<string,double>&avi){
+  vector<Alt> G,A;
+  for(Track*t:{&gn,&ao}){
+   if(t->pos!=p)continue;
+   auto x=t->decode();if(x.empty())continue;
+   if(ref.empty())qc[t->name+"_no_atlas"]++;
+   else if(ref!=t->field("ref")){qc[t->name+"_atlas_ref_conflict"]++;continue;}
+   int k=x.size();if(t==&gn)G=x;else A=x;
+   for(int i=0;i<k;i++){
+    Alt &u=x[i];int j=upper_bound(cuts.begin(),cuts.end(),u.f)-cuts.begin();
+    auto&v=bins[{t->name,i+1,k,j,t->field("ref")+u.b}];
+    v.n++;
+    auto found=avi.find(u.b);if(found!=avi.end()&&isfinite(found->second)){
+     double sc=found->second;v.logaf+=log10(u.f);v.sum+=sc;v.sq+=sc*sc;v.scored++;v.high+=sc>=10;
+    }
+   }
+  }
+  // Contemporary rank is frozen before ancient panel lookup. No selection by AVI.
+  if(!G.empty() && chrom!="chrX" && chrom!="chrY" && chrom!="chrM" && G.back().ac>=5){
+   int k=G.size();long n=++eligible[k];
+   long pick=n<=cap?n-1:uniform_int_distribution<long>(0,n-1)(rng);
+   if(pick<cap){
+    bool agree=(gn.pos==ao.pos&&gn.field("ref")==ao.field("ref")&&G.size()==A.size());
+    for(int i=0;agree&&i<k;i++)agree=G[i].b==A[i].b;
+    ostringstream o;o<<chrom<<'\t'<<p<<'\t'<<gn.field("ref")<<'\t'<<k<<'\t'<<agree;
+    for(auto &u:G)o<<'\t'<<u.b<<'\t'<<u.ac<<'\t'<<u.an;
+    for(int i=k;i<3;i++)o<<"\t.\t0\t0";
+    for(auto &u:G){o<<'\t';auto it=avi.find(u.b);if(it!=avi.end()&&isfinite(it->second))o<<setprecision(12)<<it->second;else o<<"NA";}
+    for(int i=k;i<3;i++)o<<"\tNA";
+    if(n<=cap)sample[k].push_back(o.str());else sample[k][pick]=o.str();
+   }
+  }
+  if(gn.pos==p)gn.next();
+  if(ao.pos==p)ao.next();
+ };
+ while(z.line(s)){
+  if(s.empty())continue;
+  if(s[0]=='#'){
+   if(s.rfind("#CHROM",0)==0)header=true;
+   if(s.rfind("##reference=",0)==0&&(s.find("GRCh37")!=string::npos||s.find("hg19")!=string::npos))throw runtime_error("Check Atlas build");
+   continue;
+  }
+  if(!header)throw runtime_error("Missing VCF header");
+  auto a=split(s,'\t');if(a.size()<8)throw runtime_error("Short Atlas row");
+  if(canonical(a[0])!=chrom)continue;
+  long p=stol(a[1]);if(p<=last)throw runtime_error("Require sorted merged Atlas VCF");last=p;
+  while(min(gn.pos,ao.pos)<p)merge(min(gn.pos,ao.pos),"",{});
+  if(!base(a[3]))continue;
+  auto alt=split(a[4],',');auto val=scores(tag(a[7],"AG_AVI_PHRED"),alt.size());
+  map<string,double> m;int complete=0;
+  for(size_t j=0;j<alt.size();j++){
+   if(!base(alt[j])||alt[j]==a[3]||!m.emplace(alt[j],val[j]).second)throw runtime_error("Invalid Atlas SNV set");
+   complete+=isfinite(val[j]);
+  }
+  qc["atlas_SNV_positions"]++;qc["potential_substitutions"]+=3;qc["listed_substitutions"]+=m.size();
+  qc["finite_PHRED"]+=complete;qc["complete_triads"]+=complete==3;
+  if(min(gn.pos,ao.pos)==p)merge(p,a[3],m);
+ }
+ while(min(gn.pos,ao.pos)<numeric_limits<long>::max())merge(min(gn.pos,ao.pos),"",{});
+ if(!last||!qc["finite_PHRED"]||!qc["gnomad_positions"]||!qc["allofus_positions"])throw runtime_error("Missing summary or PHRED data for "+chrom);
+ ofstream b(d+"/bins.tsv"),t(d+"/panel.tsv"),q(d+"/qc.tsv");
+ b<<"chrom\tcohort\trank\tmultiplicity\tbin\tsubstitution\tn\tscored\thigh\tlogaf\tsum\tsq\n"<<setprecision(15);
+ for(auto &r:bins){
+  auto [group,i,k,j,sub]=r.first;auto &v=r.second;
+  b<<chrom<<'\t'<<group<<'\t'<<i<<'\t'<<k<<'\t'<<j<<'\t'<<sub<<'\t'<<v.n<<'\t'<<v.scored<<'\t'<<v.high<<'\t'<<v.logaf<<'\t'<<v.sum<<'\t'<<v.sq<<'\n';
+ }
+ t<<"chrom\tpos\tref\tk\tagree\tb1\tac1\tan1\tb2\tac2\tan2\tb3\tac3\tan3\tavi1\tavi2\tavi3\n";
+ for(int k=1;k<=3;k++){qc["eligible_k"+to_string(k)]=eligible[k];for(auto &l:sample[k])t<<l<<'\n';}
+ q<<"chrom\tmetric\tvalue\n";for(auto &r:qc)q<<chrom<<'\t'<<r.first<<'\t'<<r.second<<'\n';
+ b.close();t.close();q.close();if(!b||!t||!q)throw runtime_error("Cannot write chromosome tables");return 0;
+}catch(exception&e){cerr<<"spectrum: "<<e.what()<<'\n';return 1;}}

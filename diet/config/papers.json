@@ -1,0 +1,144 @@
+{
+  "maha": [
+    {
+      "id": "Fig1",
+      "title": "YGB MAHA and DASH phenome-wide associations",
+      "file": "Fig1.ygb.phewas.png",
+      "cohort": "ygb",
+      "stage": "assoc ygb --study maha"
+    },
+    {
+      "id": "Fig2",
+      "title": "YGB prospective associations, precision and near-null evidence",
+      "file": "Fig2.ygb.precision.png",
+      "cohort": "ygb",
+      "stage": "assoc ygb + bayes ygb + final"
+    },
+    {
+      "id": "Fig3",
+      "title": "NHANES mortality associations and evidence",
+      "file": "Fig3.nhanes.mortality.png",
+      "cohort": "nhanes",
+      "stage": "assoc nhanes + bayes nhanes + final"
+    },
+    {
+      "id": "Fig4",
+      "title": "CHNS fixed-wave and cumulative-average mortality",
+      "file": "Fig4.chns.mortality.png",
+      "cohort": "chns",
+      "stage": "assoc chns + bayes chns + final"
+    },
+    {
+      "id": "Fig5",
+      "title": "YGB geographical distributions and regional associations",
+      "file": "Fig5.ygb.geography.png",
+      "cohort": "ygb",
+      "stage": "assoc ygb --study maha + final",
+      "detail": "Requires source geography inputs and the original map/tile resources."
+    },
+    {
+      "id": "FigS1",
+      "title": "Score distributions and concordance across cohorts",
+      "file": "FigS1.score_distribution_concordance.png"
+    },
+    {
+      "id": "FigS2",
+      "title": "Direct MAHA–DASH phenome-wide comparison",
+      "file": "FigS2.ygb.phewas_head2head.png"
+    },
+    {
+      "id": "FigS3",
+      "title": "Prospective sensitivity analyses",
+      "file": "FigS3.ygb.prospective_sensitivity.png"
+    },
+    {
+      "id": "FigS4",
+      "title": "Joint ten-year risk across MAHA and DASH strata",
+      "file": "FigS4.ygb.joint_risk.png"
+    },
+    {
+      "id": "FigS5",
+      "title": "Follow-up and proportional-hazards diagnostics",
+      "file": "FigS5.ygb.survival_diagnostics.png"
+    },
+    {
+      "id": "FigS6",
+      "title": "CHNS fixed-wave mortality sensitivity analyses",
+      "file": "FigS6.chns.mortality_sensitivity.png"
+    },
+    {
+      "id": "FigS7",
+      "title": "CHNS high-event mortality sensitivity analyses",
+      "file": "FigS7.chns.high_event_sensitivity.png"
+    },
+    {
+      "id": "FigS8",
+      "title": "UK Biobank construct stress tests",
+      "file": "FigS8.ygb.construct_stress_tests.png"
+    },
+    {
+      "id": "FigS9",
+      "title": "NHANES criterion and construct validation",
+      "file": "FigS9.nhanes.validation.png"
+    },
+    {
+      "id": "FigS10",
+      "title": "NHANES construct concordance",
+      "file": "FigS10.nhanes.construct_concordance.png"
+    },
+    {
+      "id": "Tables S1–S11",
+      "title": "Supplementary Tables 1–11",
+      "file": "MAHA.Supplementary.Tables.xlsx"
+    }
+  ],
+  "dose": [
+    {
+      "id": "Fig1",
+      "title": "DOSE study overview and computed cohort counts",
+      "file": "Fig1.DOSE.overview.png",
+      "stage": "ygb + nhanes + foodwas",
+      "detail": "Reconstructed overview from actual stage counts; no manuscript sample size is hardcoded."
+    },
+    {
+      "id": "Fig2",
+      "title": "Food group associations and dose-response patterns",
+      "file": "Fig2.DOSE.foodwas.png",
+      "stage": "foodwas"
+    },
+    {
+      "id": "Fig3",
+      "title": "DOSE construction, dietary patterns and stroke associations",
+      "file": "Fig3.DOSE.score.png",
+      "stage": "ml + assoc ygb + assoc nhanes + final",
+      "detail": "YGB incident-stroke HR and NHANES prevalent-stroke OR are shown separately."
+    },
+    {
+      "id": "Fig4",
+      "title": "DOSE outcome-wide disease associations",
+      "file": "Fig4.DOSE.outcomes.png",
+      "stage": "assoc ygb --study dose"
+    },
+    {
+      "id": "Fig5",
+      "title": "Metabolomic, inflammatory, proteomic and brain correlates",
+      "file": "Fig5.DOSE.mechanisms.png",
+      "stage": "mechanism + signature + final"
+    },
+    {
+      "id": "FigS1",
+      "title": "NHANES participant selection",
+      "file": "FigS1.NHANES.flow.png"
+    },
+    {
+      "id": "FigS2",
+      "title": "Correlations across ten dietary patterns",
+      "file": "FigS2.Diet.correlations.png"
+    },
+    {
+      "id": "Tables S1–S21",
+      "title": "Supplementary Tables 1–21",
+      "file": "DOSE.Supplementary.Tables.xlsx"
+    }
+  ]
+}
