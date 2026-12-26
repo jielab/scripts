@@ -20,8 +20,11 @@ class PhaseSchedulerTest(unittest.TestCase):
         def capture():
             a = phase.arguments()
             for ch in phase.chromosomes(a.chr):
+                self.assertIsNone(a.memory_gb)
+                expected = 32 if ch in ("XY","Y","MT") else 128 if ch in ("20","21","22") else 192
+                self.assertEqual(phase.default_memory_gb(ch), expected)
                 self.assertNotIn(ch, selected)
-                selected[ch] = (a.threads, *cpu_slots(a.queue, a.threads, a.memory_gb, a.hours))
+                selected[ch] = (a.threads, *cpu_slots(a.queue, a.threads, phase.default_memory_gb(ch), a.hours))
         with patch.object(phase, "locate", return_value=True), patch.object(phase, "main", capture):
             with patch.object(sys, "argv", ["phase.sh", "--miss-filter", "1"]):
                 phase_submit.main()
@@ -33,6 +36,22 @@ class PhaseSchedulerTest(unittest.TestCase):
             with patch.object(sys, "argv", ["phase.sh", "run", "--chr=9-10,X", "--cores=8", "--queue", "v3-6t"]):
                 phase_submit.main()
             self.assertEqual(selected, {ch: (8, "v3-6t", 8) for ch in ("9", "10", "X")})
+
+    def test_memory_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(dir_work=root, queue="38", threads=8, memory_gb=None,
+                                      hours=168, miss_filter=2, keep_bcf=False)
+            plans = [root / name / "plan.json" for name in ("chr10", "chr21", "chrXY")]
+            for plan in plans:
+                plan.parent.mkdir()
+            with patch("lsf_submit.run_bsub", return_value=subprocess.CompletedProcess(
+                    [], 0, "Job <101> is submitted.", "")) as submit:
+                phase.dispatch(args, plans)
+            self.assertEqual(submit.call_count, 3)
+            for call, gb in zip(submit.call_args_list, (192, 128, 32)):
+                argv = call.args[0]
+                self.assertIn(f"mem={gb}GB/host", argv[argv.index("-R") + 1])
 
     def test_independent_jobs(self):
         with tempfile.TemporaryDirectory(prefix="phase work ") as tmp:
@@ -51,6 +70,7 @@ class PhaseSchedulerTest(unittest.TestCase):
             for i, (plan, call) in enumerate(zip(plans, submit.call_args_list), 101):
                 argv = call.args[0]
                 self.assertEqual(argv[argv.index("-J") + 1], "phase.1." + plan.parent.name)
+                self.assertIn("mem=224GB/host", argv[argv.index("-R") + 1])
                 self.assertNotIn("%I", " ".join(argv))
                 script = call.kwargs["input"]
                 self.assertNotIn("LSB_JOBINDEX", script)

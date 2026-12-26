@@ -69,7 +69,7 @@ Execution:
                       execution on this host [local]. LSF controls concurrency.
   --queue NAME        Override automatic queue selection for all requested jobs.
   --threads N         Override chromosome defaults below. Alias: --cores.
-  --memory-gb N       Memory per job in GiB [224].
+  --memory-gb N       Override RAM per job in GiB [192, chr20-22 128, XY/Y/MT 32].
   --hours N           Wall time per job in hours [168].
   --seed N            SHAPEIT5 random seed [15052011].
   --keep-bcf          Retain intermediate phased BCFs with internal sample IDs.

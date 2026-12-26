@@ -527,7 +527,7 @@ echo "Job <$((100+$(wc -l < "$JOURNAL")))> is submitted to queue <33>."
         from unittest.mock import patch
         sys.path.insert(0, str(HERE.parent / "0f"))
         import lsf_submit
-        c = dict(queue="38", threads=32, memory_gb=224, request_memory=False,
+        c = dict(queue="38", threads=24, memory_gb=168, request_memory=False,
                  output=str(self.root / "imp"), hours=None)
         calls = []
         def submit(argv, *, script, persist):
@@ -546,6 +546,8 @@ echo "Job <$((100+$(wc -l < "$JOURNAL")))> is submitted to queue <33>."
                 self.assertEqual(len(calls), 2*n)
                 for i in range(0,len(calls),2):
                     prep, array = calls[i][0], calls[i+1][0]
+                    for argv in (prep, array):
+                        self.assertEqual(argv[argv.index("-n")+1], "24")
                     self.assertNotIn("-w", prep)
                     self.assertTrue(prep[prep.index("-J")+1].endswith(".prepare"))
                     self.assertEqual(array[array.index("-w")+1], f"done({101+i})")

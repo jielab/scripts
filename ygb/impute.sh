@@ -54,7 +54,7 @@ Options:
                        Use the same value for prepare and run. Preserve placeholders.
   --submit hpc|local   Submit to LSF [hpc] or process batches serially on this host.
   --threads N          Threads per task [24 for run, 20 otherwise].
-                       Default run on queue 38 requests 32 slots.
+                       Default run on queue 38 requests 24 slots.
   --memory-gb N        Optional memory reservation. Omit for queue defaults.
   --hours N            Optional LSF wall time. Omit for queue defaults.
   --window-workers N   0 auto (up to 2 at 20+ threads and 160+ GiB), 1 serial.
@@ -78,7 +78,7 @@ Examples:
   cd /work/sph-huangj/scripts/ygb
   G=/work/sph-huangj/data/gen/ygb
   A=/work/sph-huangj/analysis/ygb
-  # Standard full run (24 threads, 32 LSF slots on queue 38):
+  # Standard full run (24 threads, 24 LSF slots on queue 38):
   ./impute.sh run --chr autosome,X,XY --queue 38
   # Alternative with explicit preparation and work directories:
   unset IMP_LOCAL IMP_THREADS IMP_MEMORY_GB IMP_HOURS

@@ -1636,6 +1636,9 @@ def submit_group(group, mode, local=False):
     from lsf_submit import submit_attempt, require_submitted
     from submission_io import atomic_json as persist_json
     queue, slots = cpu_slots(c["queue"], c["threads"], c["memory_gb"], c["hours"] or 1)
+    # Queue 38 supports 7 GiB per slot at the default imputation budget.
+    if queue == "38" and c["threads"] == 24 and c["memory_gb"] <= 168:
+        slots = 24
     tag = "impute.SELF" if Path(c["output"]).name == "imp.SELF" else "impute"
     names = "-".join(p.name for p, _ in group)
     if len(names) > 80:

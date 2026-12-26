@@ -154,7 +154,7 @@ same command to skip completed or active jobs. The run keyword is optional.
     )
     p.add_argument("--mac", type=int, default=1, help="minimum minor allele count for phasing")
     p.add_argument("--threads", "--cores", type=int, default=32, help="threads per chromosome")
-    p.add_argument("--memory-gb", type=int, default=224, help="requested RAM per LSF job in GiB")
+    p.add_argument("--memory-gb", type=int, default=None, help="override chromosome-specific RAM per LSF job in GiB")
     p.add_argument("--hours", type=int, default=168, help="LSF wall time")
     p.add_argument("--queue", default="38", help="LSF queue")
     p.add_argument("--submit", choices=["hpc", "local"], default="hpc",
@@ -168,7 +168,8 @@ same command to skip completed or active jobs. The run keyword is optional.
     args = p.parse_args(["--help"] if sys.argv[1:] in ([], ["help"]) else None)
     if args.mode == "audit" and args.chr is None:
         args.chr = "19"
-    if min(args.threads, args.hours, args.memory_gb, args.mac) < 1 or args.pilot_samples < 0:
+    if (min(args.threads, args.hours, args.mac) < 1 or args.pilot_samples < 0
+            or (args.memory_gb is not None and args.memory_gb < 1)):
         p.error("positive resources and MAC required, pilot size must be nonnegative")
     if args.geno is not None and not 0 <= args.geno <= 1:
         p.error("--geno must be in [0,1]")
@@ -506,25 +507,21 @@ def lsf_state(folder):
     return f"{key} {code}"
 
 
+def default_memory_gb(chrom):
+    if chrom in {"XY", "Y", "MT"}:
+        return 32
+    if chrom in {"20", "21", "22"}:
+        return 128
+    return 192
+
+
 def dispatch(a, plans):
     from lsf_submit import require_submitted, submit_attempt
     from qiming_resources import cpu_slots
     from submission_io import atomic_json
 
-    queue, slots = cpu_slots(a.queue, a.threads, a.memory_gb, a.hours)
     logs = a.dir_work / "logs"
     logs.mkdir(exist_ok=True)
-    resources = [
-        "bsub",
-        "-q",
-        queue,
-        "-n",
-        str(slots),
-        "-W",
-        f"{a.hours}:00",
-        "-R",
-        f"span[hosts=1] rusage[mem={a.memory_gb}GB/host]",
-    ]
     # No installation, activation, online lookup or login-node relative path in a worker.
     body = "#!/usr/bin/env bash\nset -euo pipefail\numask 077\nunset PYTHONPATH PYTHONHOME\n"
     body += "export PYTHONNOUSERSITE=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1\n"
@@ -532,6 +529,10 @@ def dispatch(a, plans):
         plan = plan.resolve()
         name = plan.parent.name
         receipt = plan.parent / "submission.json"
+        memory = a.memory_gb if a.memory_gb is not None else default_memory_gb(name[3:])
+        queue, slots = cpu_slots(a.queue, a.threads, memory, a.hours)
+        resources = ["bsub", "-q", queue, "-n", str(slots), "-W", f"{a.hours}:00",
+                     "-R", f"span[hosts=1] rusage[mem={memory}GB/host]"]
         argv = [*resources, "-J", f"phase.{a.miss_filter:g}.{name}",
                 "-o", str(logs / "%J.out"), "-e", str(logs / "%J.err")]
         script = body + "cd -- " + shlex.quote(str(plan.parent)) + "\n"
@@ -539,8 +540,7 @@ def dispatch(a, plans):
                                         "worker", str(plan), str(int(a.keep_bcf))]) + "\n"
         rec = submit_attempt(argv, script=script, persist=lambda r, p=receipt: atomic_json(p, r))
         jid = require_submitted(rec, receipt)
-        print(f"{name}: LSF {jid}  {logs}/{jid}.out", flush=True)
-    print(f"Queue {queue}, {slots} slots, {a.threads} threads, {a.memory_gb} GiB per chromosome.")
+        print(f"{name}: LSF {jid} ({queue}, {slots} slots, {a.threads} threads, {memory} GiB)  {logs}/{jid}.out", flush=True)
 
 
 def check_output(a):
