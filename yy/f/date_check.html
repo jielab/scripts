@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>首次诊断日期核对</title>
+<style>
+:root{color-scheme:light;--ink:#172f36;--muted:#52676a;--border:#cbdad8;--teal:#146a64}
+*{box-sizing:border-box}body{margin:0;background:#f4f7f5;color:var(--ink);font:15px/1.65 "Source Sans 3","Microsoft YaHei",system-ui,sans-serif}
+main,header>div,nav>div{max-width:1120px;margin:auto;padding:0 22px}header{background:#163538;color:white;padding:26px 0 20px}h1{font-size:clamp(25px,4vw,39px);margin:0}
+header a{color:#ccf3e8}h2{font-size:23px;margin:0 0 5px}h3{font-size:17px}p{margin:5px 0 13px}nav{background:white;border-bottom:1px solid var(--border)}
+nav>div{display:flex;gap:20px;flex-wrap:wrap;padding-block:10px}a{color:#11665e}section{margin:20px 0;padding:clamp(16px,3vw,28px);background:white;border:1px solid var(--border);border-radius:13px}
+.controls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:12px 0}button{border:1px solid #91aba8;background:#f0f6f4;color:#174a46;padding:5px 12px;border-radius:5px;cursor:pointer;font:inherit}
+select{font:inherit;padding:4px;border:1px solid #91aba8;border-radius:4px;color:var(--ink);background:white}
+.muted,small{color:var(--muted)}.scroll{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;margin:10px 0}th,td{text-align:right;padding:6px 9px;border-bottom:1px solid #dbe4e1;white-space:nowrap}th{font-weight:650;background:#f3f7f5}th:first-child,td:first-child{text-align:left}
+.matrix small{display:block}.matrix td{min-width:72px}.diag{background:#e4f1eb}.change{background:#fae9da}.empty{color:#758984}
+details{margin:12px 0}summary{cursor:pointer;font-weight:600}.result{padding:12px 16px;border-left:3px solid var(--teal);background:#edf5f2}
+[hidden]{display:none!important}@media(max-width:600px){main{padding:0 10px}.scroll{max-width:100%}section{margin:12px 0}nav>div{gap:12px}}
+</style></head><body>
+<header><div><h1 id="title"></h1><a id="course">查看 AOD 病程、分群及全部日期来源 →</a></div></header>
+<nav><div><a href="#agreement">日期重叠与偏移</a><a href="#outcomes">终点归类</a><a href="#sources">差异来源</a><a href="#definitions">定义与输入</a></div></nav>
+<main>
+<section id="agreement"><h2>ANY 与 REF 的首次日期</h2>
+<div class="controls"><label>观察范围 <select id="scope"><option value="audit">AOD 证据人群 · 日期审计窗</option></select></label></div>
+<p id="scope-note" class="muted"></p><div id="date-pair"></div></section>
+<section id="outcomes"><h2>换一种日期，会改变谁被计为新发病例？</h2>
+<div id="presets" class="controls"></div>
+<div id="outcome-controls" class="controls"><label>行定义 <select id="dx-a"></select></label><label>列定义 <select id="dx-b"></select></label>
+<label><input id="off-diagonal" type="checkbox"> 只看归类不同的人</label></div>
+<div id="transition"></div><details id="counts-box"><summary>各定义的全队列计数、基线同日及删失后日期</summary><div id="counts"></div></details></section>
+<section id="sources"><h2>哪些来源伴随日期差异？</h2>
+<div id="srd-result"></div><h3>个人随访窗内的来源组合</h3><p>在全队列的个人随访窗内，按差值查看 ANY 最早记录的来源与 REF 配套字段的来源编码。并列最早来源保留在同一组合中。</p>
+<div id="source-controls" class="controls"><label>选择差值组 <select id="source-group"></select></label></div><div id="source-table"></div>
+<details id="legacy-measures"><summary>随访窗内的配对统计与来源汇总</summary><div id="measures"></div></details>
+<details id="first-sources"><summary>ANY 的最早来源分布</summary><div id="first-sources-table"></div></details>
+<details id="year-evidence"><summary>一年排除窗的全部来源组合</summary><div id="evidence"></div></details></section>
+<section id="definitions"><h2>定义与输入</h2>
+<p><b>ANY</b> 取官方映射下 ICD-10、ICD-9、GP Read v2 / CTV3、自报疾病和死因登记中最早的有效日期。手术记录用作病史线索。<b>REF</b> 取该表型配置的 UKB First Occurrences 字段中最早的有效日期。</p>
+<p id="reference"></p><details id="input-box"><summary>输入数据与映射版本</summary><div id="inputs"></div></details>
+<p><a href="https://biobank.ndph.ox.ac.uk/ukb/label.cgi?id=1712">UK Biobank · First occurrences</a></p></section>
+</main>
+__PAIR_WIDGET__
+<script id="date-data" type="application/json">__DATE_JSON__</script>
+<script>
+"use strict";
+const D=JSON.parse(document.getElementById("date-data").textContent);
+const el=id=>document.getElementById(id);
+const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=v=>Number(v).toLocaleString("en-US");
+const rate=(v,d)=>d?(100*v/d).toFixed(2)+"%":"—";
+function option(select,value,label){select.add(new Option(label,value))}
+function table(head,rows){
+    return '<div class="scroll"><table><thead><tr>'+head.map(x=>"<th>"+esc(x)+"</th>").join("")+
+        "</tr></thead><tbody>"+rows.map(row=>"<tr>"+row.map(x=>"<td>"+esc(x)+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>";
+}
+const states={prevalent:"基线已有",incident:"随访新发",control:"对照",excluded_year1:"首年排除",
+    uncertain:"日期未定",short_followup:"随访不足一年",invalid_followup:"随访无效",unavailable:"来源不可用"};
+const stateName=s=>states[s]||s;
+el("title").textContent=D.trait+" · 首次诊断日期核对"+(D.demo?"（合成数据）":"");
+document.title=el("title").textContent;
+el("course").href=encodeURIComponent(D.trait)+".aod_course.html#dates";
+const settings=D.settings||{};
+if(D.clinical)option(el("scope"),"clinical","有效随访队列 · 个人删失窗");
+function scopeRender(){
+    const clinical=el("scope").value==="clinical";
+    el("scope-note").textContent=clinical?"有有效基线和随访的人；每人的日期均截至死亡、失访与行政随访截止三者中的最早者。":"以 AOD 证据人群为分母；日期截至审计日，并按死亡或失访截断。这里可包含行政随访截止后的记录。";
+    showDatePair(el("date-pair"),clinical?D.clinical.pair:D.audit,"any","ref",
+        clinical?"有效随访队列":"AOD 证据人群",clinical?settings.date_follow_end:settings.audit_as_of);
+}
+el("scope").onchange=scopeRender;scopeRender();
+function matrixRender(){
+    const a=el("dx-a").value,b=el("dx-b").value;
+    if(a===b){el("transition").textContent="请选择两个不同的定义。";return}
+    const cells=new Map();let total=0;
+    for(const r of D.cross){
+        const forward=r.dx_a===a&&r.dx_b===b,reverse=r.dx_b===a&&r.dx_a===b;
+        if(!forward&&!reverse)continue;
+        cells.set((forward?r.state_a:r.state_b)+"|"+(forward?r.state_b:r.state_a),r.N);total+=r.N;
+    }
+    if(!total){el("transition").textContent="未导出这两个定义的配对状态。";return}
+    const count=(i,j)=>cells.get(i+"|"+j)||0;
+    const keys=Object.keys(states);
+    const rows=keys.filter(i=>keys.some(j=>count(i,j))),cols=keys.filter(j=>keys.some(i=>count(i,j)));
+    const rowTotal=i=>cols.reduce((v,j)=>v+count(i,j),0);
+    const ia=rowTotal("incident"),ib=rows.reduce((v,i)=>v+count(i,"incident"),0),shared=count("incident","incident");
+    const mismatch=total-rows.reduce((v,i)=>v+count(i,i),0);
+    const off=el("off-diagonal").checked;
+    const columns=cols.filter(j=>!off||rows.some(i=>i!==j&&count(i,j)));
+    let body="";
+    for(const i of rows){
+        const den=rowTotal(i);
+        if(off&&!columns.some(j=>j!==i&&count(i,j)))continue;
+        body+="<tr><th>"+esc(stateName(i))+"</th>";
+        for(const j of columns){
+            const n=count(i,j),empty=off&&i===j;
+            body+='<td class="'+(empty||!n?"empty":i===j?"diag":"change")+'">'+(empty?"—":fmt(n)+"<small>"+rate(n,den)+"</small>")+"</td>";
+        }
+        body+="</tr>";
+    }
+    const caseStates=["prevalent","incident"];
+    let caseDetail="";
+    if([a,b].every(k=>["icd","ref","any"].includes(k))){
+        const joint=caseStates.reduce((n,i)=>n+caseStates.reduce((m,j)=>m+count(i,j),0),0);
+        const caseA=caseStates.reduce((n,i)=>n+rowTotal(i),0);
+        const caseB=rows.reduce((n,i)=>n+caseStates.reduce((m,j)=>m+count(i,j),0),0);
+        const union=caseA+caseB-joint;
+        caseDetail="既往和新发合计，共同病例 "+fmt(joint)+" / 至少一方判为病例 "+fmt(union)+"（"+rate(joint,union)+"）。";
+    }
+    const description="队列 "+fmt(total)+" 人，任一状态不同 "+fmt(mismatch)+" 人。共同判为新发 "+fmt(shared)+" 人；仅 "+a+" 判为新发 "+fmt(ia-shared)+" 人，仅 "+b+" 判为新发 "+fmt(ib-shared)+" 人。";
+    el("transition").innerHTML='<p class="result">'+esc(description)+' '+esc(caseDetail)+'</p>'+
+        (body?'<div class="scroll"><table class="matrix"><thead><tr><th>'+esc(a)+' ↓ / '+esc(b)+' →</th>'+
+        columns.map(s=>"<th>"+esc(stateName(s))+"</th>").join("")+"</tr></thead><tbody>"+body+"</tbody></table></div>":"<p>所有人归类相同。</p>")+
+        '<p class="muted">每格为人数及该行总人数的百分比。基线当日计入既往；首年为基线后第 1–365 天。excl.any.b+1 还检查未定日期证据及随访是否超过第 365 天。</p>';
+}
+if(D.counts.length){
+    for(const id of ["dx-a","dx-b"]){for(const r of D.counts)option(el(id),r.dx,r.dx);el(id).onchange=matrixRender}
+    el("dx-a").value="any";el("dx-b").value="ref";el("off-diagonal").onchange=matrixRender;matrixRender();
+    for(const [a,b,label] of [["any","ref","ANY / REF"],["excl.any.b+1","excl.ref.b+1","ANY / REF · 排除首年"],["icd","ref","ICD / REF"]]){
+        if(![a,b].every(k=>D.counts.some(r=>r.dx===k)))continue;
+        const button=document.createElement("button");button.type="button";button.textContent=label;
+        button.onclick=()=>{el("dx-a").value=a;el("dx-b").value=b;matrixRender()};
+        el("presets").append(button);
+    }
+    const keys=Object.keys(states);
+    el("counts").innerHTML=table(["定义","队列 N",...keys.map(stateName),"诊断在基线当日","诊断在删失后"],
+        D.counts.map(r=>[r.dx,...[r.cohort_N,...keys.map(k=>r[k]),r.same_day,r.after_censor].map(v=>fmt(v??0))]));
+}else{el("outcome-controls").hidden=true;el("counts-box").hidden=true;el("transition").textContent="本次输入仅包含 AOD 日期审计，未提供全队列终点计数。"}
+const labels={p1:"REF 早 1 天",p2_p30:"REF 早 2–30 天",gt_p30:"REF 早 >30 天",
+    m1:"ANY 早 1 天",m30_m2:"ANY 早 2–30 天",lt_m30:"ANY 早 >30 天",any_only:"仅 ANY 有日期",ref_only:"仅 REF 有日期",same:"同日"};
+const sourceLabels={20:"死亡",21:"死亡",30:"GP",31:"GP",40:"住院",41:"住院",50:"自报",51:"自报"};
+function referenceLabel(code){return String(code).split(";").map(c=>sourceLabels[c]?c+" "+sourceLabels[c]:c==="unknown"?"来源未知":c).join(" + ")}
+function calendarTable(c){
+    if(!c.N)return '<p>当前输入中没有符合条件的配对。</p>';
+    const head=["日期规则","同日人数 / 配对人数","同日率","新增同日","丢失同日"];
+    const raw=["当前日期",fmt(c.before)+" / "+fmt(c.N),rate(c.before,c.N),"—","—"];
+    const rows=c.trials.map(t=>{
+        const n=c.before+t.gained-t.lost;
+        return ["当月 "+t.day+" 日",fmt(n)+" / "+fmt(c.N),rate(n,c.N),fmt(t.gained),fmt(t.lost)];
+    });
+    if(c.trials.some(t=>t.undated>0)){
+        head.push("调整后缺日期");raw.push("0");
+        rows.forEach((row,i)=>row.push(fmt(c.trials[i].undated)));
+    }
+    return table(head,[raw,...rows]);
+}
+if(D.srd){
+    const s=D.srd;
+    let report='<h3>审计窗内，REF 早 1–30 天的人中，有多少人的 ANY 与自报日期相同？</h3>';
+    if(s.short_at_srd!=null){
+        report+='<p class="result"><b>'+fmt(s.short_at_srd)+' / '+fmt(s.short)+'</b>（'+rate(s.short_at_srd,s.short)+'）的 ANY 与本地首次自报日期相同。日期相同也可能涉及多个来源并列。</p>';
+    }
+    report+='<p>本地有自报日期 '+fmt(s.srd_total)+' 人，其中 ANY 与自报同日 '+fmt(s.any_equal)+' 人，REF 与自报同日 '+fmt(s.ref_equal)+' 人。</p>';
+    if(s.method && s.method.field)report+='<p>本次 SRD 导出的日期字段为 <b>'+esc(s.method.field)+'</b>。'+esc(s.method.method||"")+'</p>';
+    if(s.ref_sources){
+        report+='<p>上述 '+fmt(s.short)+' 名短期偏移者中，REF 首次来源编码可用 '+fmt(s.ref_source_known)+' 人。</p>'+
+            table(["REF 首次来源编码","短期偏移人数"],s.ref_sources.map(r=>[referenceLabel(r.code),fmt(r.N)]));
+        report+='<details open><summary>自报与 REF 均指向自报来源时，15 日或 1 日与 REF 更吻合吗？</summary><p>固定同一批配对：ANY 的最早来源包含自报、ANY 等于本地首次自报日期，且 REF 首次来源编码均为 50/51。表中直接比较自报日期与 REF。</p>'+calendarTable(s.calendar);
+        report+='</details>';
+    }else{
+        report+='<p class="muted">逐人日期及 REF 配套来源字段可用于进一步检验自报日期的月内换算。</p>';
+    }
+    if(s.any_calendar){
+        report+='<details open><summary>调整自报日期后，整体 ANY 与 REF 的同日率</summary><p>固定本次审计窗内原有的全部有效配对。仅试算首次自报日期，重新与住院、GP、死因日期取最早值。调整后越出个人有效日期范围的候选值被排除，整行仍计入分母。</p>'+calendarTable(s.any_calendar)+'</details>';
+    }else{
+        report+='<p class="muted">新版 AOD 全流程读取各来源原始日期后，可在此显示整体 ANY 的月中、月初试算。</p>';
+    }
+    el("srd-result").innerHTML=report;
+}
+const sourceRows=D.clinical?D.clinical.sources:[];
+function sourceRender(){
+    const g=el("source-group").value, rows=sourceRows.filter(r=>r.group===g).sort((a,b)=>b.N-a.N);
+    const n=rows.reduce((v,r)=>v+r.N,0);
+    el("source-table").innerHTML=table(["ANY 首次来源","REF 首次来源编码","人数","占该组"],
+        rows.map(r=>[g==="ref_only"?"—":r.any_source,g==="any_only"?"—":referenceLabel(r.ref_code),fmt(r.N),rate(r.N,n)]));
+}
+if(sourceRows.length){
+    for(const [key,label] of Object.entries(labels)){
+        const n=sourceRows.filter(r=>r.group===key).reduce((v,r)=>v+r.N,0);
+        if(n)option(el("source-group"),key,label+" · "+fmt(n)+" 人");
+    }
+    const groups=[...el("source-group").options].map(o=>o.value).filter(g=>g!=="same");
+    const groupN=g=>sourceRows.filter(r=>r.group===g).reduce((v,r)=>v+r.N,0);
+    if(groups.length)el("source-group").value=groups.sort((a,b)=>groupN(b)-groupN(a))[0];
+    el("source-group").onchange=sourceRender;sourceRender();
+}else{el("source-controls").hidden=true;el("source-table").textContent="当前输入没有逐人来源交叉计数。";}
+if(D.measures.length){el("measures").innerHTML=table(["统计量","人数","分母","比例"],D.measures.map(r=>[r.measure,fmt(r.N),fmt(r.denominator),rate(r.N,r.denominator)]))}
+else el("legacy-measures").hidden=true;
+if(D.evidence.length){
+    el("evidence").innerHTML=table(["状态","基线已有","未定日期证据","最早来源","首年来源","人数"],
+        D.evidence.map(r=>[stateName(r["excl.any.b+1_state"]),r.any_prior,r.any_undated,r.any_first_source||"—",r.any_early_sources||"—",fmt(r.N)]));
+    const totals=new Map();
+    for(const r of D.evidence){
+        const src=r.any_first_source;
+        if(src)totals.set(src,(totals.get(src)||0)+r.N);
+    }
+    const n=Array.from(totals.values()).reduce((acc,v)=>acc+v,0);
+    el("first-sources-table").innerHTML='<p>分母为全队列中有 ANY 首次来源的 '+fmt(n)+' 人，含删失后首次记录。并列来源仅计一次。</p>'+
+        table(["最早来源组合","人数","比例"],[...totals].sort((a,b)=>b[1]-a[1]).map(([src,count])=>[src,fmt(count),rate(count,n)]));
+}else{
+    el("year-evidence").hidden=true;
+    el("first-sources").hidden=true;
+}
+const ref=D.reference;
+el("reference").textContent="REF 输入："+(ref.input_mode||"未知")+"；完整性："+(ref.completeness||"未知")+"；预期字段："+((ref.expected_fields||[]).join(", ")||"未列出")+"；缺少字段："+((ref.missing_fields||[]).join(", ")||(ref.completeness==="complete"?"无":"未列出"))+"。";
+if(D.inputs.length){el("inputs").innerHTML=table(["输入","取值"],D.inputs.map(r=>[r.field,r.value]))}else el("input-box").hidden=true;
+</script></body></html>

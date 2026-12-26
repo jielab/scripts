@@ -1,0 +1,4 @@
+# Python 3.11 or 3.12. LDSC has its own environment.
+numpy>=1.26,<3
+pandas>=2.1,<3
+scipy>=1.11,<2

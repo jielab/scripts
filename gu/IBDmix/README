@@ -1,0 +1,4 @@
+Unmodified C++ files from https://github.com/PrincetonUniversity/IBDmix
+commit 6a9d4bc67dcaf602e65cac0fa6191e1e7a1291ef (pinned source revision).
+See LICENSE (GPL v3). Only the library components are included.
+GU's adapter lives in ../f/score.cc. The original text reader is used in the regression test.

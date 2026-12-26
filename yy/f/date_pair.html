@@ -1,0 +1,81 @@
+<style>
+.dp{--sea:#116b67;--rust:#a45135;--slate:#536779;color:#183238}
+.dp p{margin:.55rem 0 1rem}.dp small,.dp .note{color:#52656d}
+.dp .numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}
+.dp .numbers>div{background:#f0f5f3;border-radius:8px;padding:11px 14px}
+.dp .numbers strong,.dp .numbers small{display:block}.dp .numbers strong{font-size:1.55rem;font-variant-numeric:tabular-nums}
+.dp .controls{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:14px 0 8px}
+.dp .bars{display:grid;gap:5px}.dp .bin{display:grid;grid-template-columns:minmax(9em,1.2fr) 2fr minmax(5em,.6fr);gap:10px;align-items:center;font-size:.89rem}
+.dp .rail{height:.7em;background:#eff3f1;border-radius:3px;overflow:hidden}.dp .fill{display:block;height:100%}
+.dp .bin output{text-align:right;font-variant-numeric:tabular-nums}.dp select,.dp input{font:inherit}.dp h3{margin-top:1.3rem}
+</style>
+<script>
+function showDatePair(container, pair, a, b, scope, cutoff) {
+    const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const num = value => value == null ? "—" : Number(value).toLocaleString("en-US");
+    const pct = (n, d) => d ? (100*n/d).toFixed(2)+"%" : "—";
+    const box = (title, value, detail) => '<div><small>'+esc(title)+'</small><strong>'+esc(value)+'</strong><small>'+esc(detail)+'</small></div>';
+    container.className = "dp";
+    if (!pair) {
+        container.textContent = "请选择两个不同的日期来源。";
+        return;
+    }
+    const reverse = pair.a !== a;
+    const paired = pair.both;
+    const onlyA = reverse ? pair.b_only : pair.a_only, onlyB = reverse ? pair.a_only : pair.b_only;
+    const union = paired + onlyA + onlyB;
+    const hist = pair.histogram.map(row => row.n);
+    if (reverse) hist.reverse();
+    const beforeA = reverse ? pair.b_earlier : pair.a_earlier;
+    const beforeB = reverse ? pair.a_earlier : pair.b_earlier;
+    const base = pair.baseline;
+    const preA = reverse ? base.b_pre_a_post : base.a_pre_b_post;
+    const preB = reverse ? base.a_pre_b_post : base.b_pre_a_post;
+    const days = pair.days && pair.days.map(([d,n]) => [reverse ? -d : d,n]);
+    const cardinal = ["≤ −3,653","−3,652 至 −366","−365 至 −31","−30 至 −1","0","+1 至 +30","+31 至 +365","+366 至 +3,652","≥ +3,653"];
+    const options = (days ? [0,1,3,7,14,30,90,365] : [0,30,365]).map(k =>
+        '<option value="'+k+'"'+(k===30 ? " selected" : "")+'>'+ (k ? "±"+k+" 天" : "同日")+'</option>').join("");
+    let resolutionNote = "本次汇总保留了分段计数，可核对同日、±30 天和 ±365 天。";
+    if (days) {
+        const nonzero = days.filter(([d,n])=>d!==0 && n>0);
+        const peak = nonzero.reduce((max,[d,n])=>Math.max(max,n),0);
+        const modes = nonzero.filter(([d,n])=>n===peak).map(([d])=>(d>0?"+":"")+d);
+        resolutionNote = modes.length ? "不同日者中最常见的 Δ 为 "+modes.slice(0,5).join("、")+
+            (modes.length>5?" 等 "+modes.length+" 个并列值":"")+" 天，每个差值有 "+num(peak)+" 人（"+pct(peak,paired-pair.same_day)+"）。" : "共同有日期者中没有不同日的记录。";
+        if (!paired) resolutionNote = "两方均有日期的人数为零。";
+    }
+    container.innerHTML = '<p class="note">'+esc(scope)+' · '+num(union+pair.neither)+' 人'+(cutoff ? ' · 截至 '+esc(cutoff) : '')+'</p>'+
+        '<div class="numbers">'+box("共同有日期 / 至少一方有日期",pct(paired,union),num(paired)+" / "+num(union))+
+        box("同日 / 共同有日期",pct(pair.same_day,paired),num(pair.same_day)+" / "+num(paired))+
+        box("仅 "+a+" 有日期",num(onlyA),a+" 总计 "+num(paired+onlyA))+
+        box("仅 "+b+" 有日期",num(onlyB),b+" 总计 "+num(paired+onlyB))+'</div>'+
+        '<p>双方均无日期 '+num(pair.neither)+' 人，不计入上述两项比例。</p>'+
+        '<h3>首次日期相差多少天？</h3><div class="controls"><label>允许误差 <select data-tol>'+options+'</select></label><strong data-agree aria-live="polite"></strong></div>'+
+        '<p>Δ = '+esc(a)+' − '+esc(b)+'（天）。负值表示 '+esc(a)+' 较早（'+num(beforeA)+' 人），正值表示 '+esc(b)+' 较早（'+num(beforeB)+' 人）。</p>'+
+        '<p class="note">'+esc(resolutionNote)+'</p>'+
+        '<div class="controls"><label><input type="checkbox" data-nonzero checked> 只看不同日</label>'+
+        (days ? '<label>分辨率 <select data-detail><option value="bins">全部差值分段</option><option value="days">−30 至 +30 天逐日</option></select></label>' : '')+
+        '</div><div class="bars" data-bars></div>'+
+        '<p class="note">每行右侧为人数，条宽相对于当前显示的最大人数。</p>'+
+        '<h3>跨越招募基线</h3><p>'+esc(a)+' 在基线当日或之前、'+esc(b)+' 在基线后：<b>'+num(preA)+'</b> 人。反方向：<b>'+num(preB)+'</b> 人。合计 <b>'+num(preA+preB)+' / '+num(base.both_baseline)+'</b>（'+pct(preA+preB,base.both_baseline)+'，分母为两种日期及基线均可用者）。</p>';
+    const get = selector => container.querySelector(selector);
+    function draw() {
+        const k = Number(get("[data-tol]").value);
+        const matched = days ? days.reduce((n,[d,c]) => n+(Math.abs(d)<=k ? c : 0),0)
+            : k===0 ? hist[4] : k===30 ? hist.slice(3,6).reduce((a,b)=>a+b,0) : hist.slice(2,7).reduce((a,b)=>a+b,0);
+        get("[data-agree]").textContent = num(matched)+" / "+num(paired)+"（"+pct(matched,paired)+"）";
+        let rows = hist.map((n,i) => [cardinal[i],n,Math.sign(i-4)]);
+        if (days && get("[data-detail]").value==="days") {
+            const freq = new Map(days);
+            rows = Array.from({length:61}, (_,i) => [String(i-30),freq.get(i-30)||0,Math.sign(i-30)]);
+        }
+        if (get("[data-nonzero]").checked) rows=rows.filter(([,n,sign])=>sign!==0 && n>0);
+        const max = Math.max(1,...rows.map(row=>row[1]));
+        get("[data-bars]").innerHTML = rows.map(([label,n,sign])=>'<div class="bin"><span>'+esc(label)+' 天</span>'+
+            '<span class="rail"><i class="fill" style="width:'+100*n/max+'%;background:var('+ (sign<0?"--sea":sign>0?"--rust":"--slate") +')"></i></span><output>'+num(n)+'</output></div>').join("") ||
+            '<p class="note">此范围内没有符合筛选条件的日期对。</p>';
+    }
+    container.onchange = draw;
+    draw();
+}
+</script>

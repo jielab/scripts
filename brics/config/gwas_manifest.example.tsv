@@ -1,0 +1,13 @@
+trait	population	path	n_gwas	n_case	n_control	sample_overlap	build
+height	EUR	/work/sph-huangj/data/gwas/main/common/height/gwas/height.EUR.gz				unknown	GRCh38
+height	AFR	/work/sph-huangj/data/gwas/main/common/height/gwas/height.AFR.gz				unknown	GRCh38
+height	EAS	/work/sph-huangj/data/gwas/main/common/height/gwas/height.EAS.gz				unknown	GRCh38
+height	SAS	/work/sph-huangj/data/gwas/main/common/height/gwas/height.SAS.gz				unknown	GRCh38
+ldl	EUR	/work/sph-huangj/data/gwas/main/common/ldl/gwas/ldl.EUR.gz				unknown	GRCh38
+ldl	AFR	/work/sph-huangj/data/gwas/main/common/ldl/gwas/ldl.AFR.gz				unknown	GRCh38
+ldl	EAS	/work/sph-huangj/data/gwas/main/common/ldl/gwas/ldl.EAS.gz				unknown	GRCh38
+ldl	SAS	/work/sph-huangj/data/gwas/main/common/ldl/gwas/ldl.SAS.gz				unknown	GRCh38
+t2dm	EUR	/work/sph-huangj/data/gwas/main/common/t2dm/gwas/t2dm.EUR.gz				unknown	GRCh38
+t2dm	AFR	/work/sph-huangj/data/gwas/main/common/t2dm/gwas/t2dm.AFR.gz				unknown	GRCh38
+t2dm	EAS	/work/sph-huangj/data/gwas/main/common/t2dm/gwas/t2dm.EAS.gz				unknown	GRCh38
+t2dm	SAS	/work/sph-huangj/data/gwas/main/common/t2dm/gwas/t2dm.SAS.gz				unknown	GRCh38
