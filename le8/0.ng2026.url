@@ -1,0 +1,64 @@
+# Fusco et al. Nature Genetics (2026) | YGB GRCh38 | 2026-12-30
+# https://doi.org/10.1038/s41588-026-02822-5
+# Run on a node with internet access. The first COJO analysis needs none of these files.
+# cd /work/sph-huangj/scripts/le8
+# D=/work/sph-huangj/data/gwas/prot/pQTL
+# mkdir -p "$D"
+# aria2c -c -j 2 -x 1 -s 1 --auto-file-renaming=false -d "$D" -i 0.ng2026.url
+# Only the six public files below are download jobs. The last section lists controlled inputs.
+# Checksums are for the files retrieved on 2026-12-30. If any changes, recheck the source.
+#
+# OmicsPred INTERVAL | scoring_files_hm_38 and metadata | https://www.omicspred.org/downloads
+# Official catalogue https://rest.omicspred.org/api/dataset/all
+# OPD000001 = SomaScan v3 (SomaLogic), OPD000002 = Olink.
+# Use hm_chr / hm_pos (GRCh38). The original chr_name / chr_position refer to GRCh37.
+# Data from Xu et al., Nature (2023), doi 10.1038/s41586-023-05844-9, CC BY 4.0.
+
+https://app.box.com/shared/static/sec454h1eyu4ns687q1fvydl7tlwn05d
+  out=SomaScan_hm_GRCh38.zip
+  checksum=sha-256=352357b61c450366eb2031e062a0dab6206c076a3fddeb3fc548cc553f10ed19
+
+https://app.box.com/shared/static/anwpkxcpaixbfj67vd6odzqbsb7rk8a8
+  out=OPD000001_SomaScan_metadata.xlsx
+  checksum=sha-256=0c8ec795f976c18cb9fada752b28b8e93ad78d75b9a93022796219930c3ff3e7
+
+https://app.box.com/shared/static/dz7o40zzafwdkffpzn7soapf44edis45
+  out=Olink_hm_GRCh38.zip
+  checksum=sha-256=bfe4cc55f29a5739965c847be4eab7cfd9bf47f5db59ee3d0656c9dcbf3463ad
+
+https://app.box.com/shared/static/ke9m78mpih7drjvjzk0igpb2tudb4a6n
+  out=OPD000002_Olink_metadata.xlsx
+  checksum=sha-256=5e5b5de6e87eb35f25578f74c90ec4095d6cec30be2e97da60813d9a8e3bf666
+
+# Supplementary Tables ST1-ST13 and Supplementary Information from the article.
+# ST1 contains published protein R2. ST8 identifies exposures. ST12 maps the disease GWAS.
+https://static-content.springer.com/esm/art%3A10.1038%2Fs41588-026-02822-5/MediaObjects/41588_2026_2822_MOESM4_ESM.xlsx
+  out=NG2026_Supplementary_Tables.xlsx
+  checksum=sha-256=9e9ac0fbdaf20dd3f6f3f872ff1a06697ce1a41eb9741288c1eeaca736cb0e93
+
+https://static-content.springer.com/esm/art%3A10.1038%2Fs41588-026-02822-5/MediaObjects/41588_2026_2822_MOESM1_ESM.pdf
+  out=NG2026_Supplementary_Information.pdf
+  checksum=sha-256=9c2e6175cf965fefb8af081e677a1ccd5cba9989b8f3c9ddbdbe3007a113a6ea
+
+# MANUAL INPUTS. These are access pages, so keep the lines commented for aria2c.
+#
+# Fig6 | Daniela Fusco, Protein polygenic score weights derived from FinnGen.
+# Concept DOI https://doi.org/10.5281/zenodo.22109935
+# Version 1 https://zenodo.org/records/22109936
+# Zenodo marks the files Restricted. Log in to check access and request permission if needed.
+# After approval, inspect the variant identifiers, effect alleles and genome build.
+# For headerless rsID / EA / beta files, supply rsid38.tsv.gz from a verified GRCh38 panel.
+# Add granted files to weights.tsv with source FinnGen or supply YGB scores as FinnGen.tsv.gz.
+#
+# Fig3b | MAN2B2 sensitivity analysis. ST12 row Alzheimer's disease (any).
+# Request the two-way FinnGen R12 + UK Biobank meta-analysis, endpoint G6_AD_WIDE.
+# https://www.finngen.fi/en/access_results
+# https://finngen.gitbook.io/documentation/data-download
+# Supply the harmonised per-variant P values with --ad-gwas or use ADfiltered.tsv.gz.
+# Do not substitute a FinnGen-only scan or a three-way meta-analysis including MVP.
+#
+# Local YGB data remain on the server. No subject-level downloads here.
+# For Fig4 prepare exposures.tsv.gz using ST8. Also check baseline BMI, creatinine,
+# platelet count, CKD, genetic sex and ancestry. The public tables are aggregate results.
+# External scoring requires local GRCh38 PGEN files, PLINK2 and an extracted weights.tsv.
+# Author code for comparison only https://github.com/dsgelab/protein-outlier

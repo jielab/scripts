@@ -1,0 +1,328 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>METAG · 宏基因组分箱与证据</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;color:#1a3439;background:#f6f8f7;--teal:#087a70;--ink:#193f46;--line:#cedbd7}*{box-sizing:border-box}
+body{margin:0}header,main{max-width:1350px;margin:auto;padding:22px clamp(15px,4vw,58px)}header{background:var(--ink);color:white;max-width:none}header>div{max-width:1234px;margin:auto}h1{margin:.1em 0;font-size:clamp(23px,4vw,39px)}h2{margin:.15em 0;font-size:21px}h3{font-size:16px;margin:.85em 0 .3em}p{margin:.5em 0}header a{color:#a7e9d2}a{color:#03695c}section,.filters,.kpis>div{background:white;border:1px solid var(--line);border-radius:10px;padding:17px;margin:14px 0}.filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.filters label,label.control{display:grid;gap:3px;font-size:14px}
+select,input,button{font:inherit;padding:6px 10px;border:1px solid #a6b9b4;background:white;border-radius:5px;color:var(--ink)}button{cursor:pointer}button:hover,button:focus{border-color:var(--teal);background:#edf6f3}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.kpis>div{margin:0}.kpis b{display:block;font-size:22px;color:var(--teal)}.muted,small{color:#49635f}.plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:15px}.graph{max-height:480px;overflow:auto}.graph svg{width:100%;height:auto;min-width:365px;display:block}
+.actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.scroll{overflow:auto;max-height:450px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:7px 10px;text-align:left;border-bottom:1px solid #dce5e2;white-space:nowrap}th{position:sticky;top:0;background:#f0f5f3}td.num{font-variant-numeric:tabular-nums}details{margin:.6em 0}summary{cursor:pointer;font-weight:600}.legend{font-size:14px}footer{margin:18px 0}button:disabled{opacity:.45;cursor:auto}noscript{color:#812}.hidden{display:none}
+
+:root{font-family:"Source Sans 3","Segoe UI","Microsoft YaHei",sans-serif;color:#19363d;background:#f4f6f4}
+header{background:#143b42;border-bottom:4px solid #65b89f}header h1{font-weight:650;letter-spacing:.015em}header p{color:#c8e1d9}
+nav{display:flex;gap:6px;border-bottom:1px solid #b4c9c3;margin:1.4rem 0 .9rem;flex-wrap:wrap}
+nav button{border:0;border-radius:5px 5px 0 0;background:transparent;padding:9px 16px;border-bottom:3px solid transparent}
+nav button[aria-pressed="true"]{color:#005c50;border-bottom-color:#087a70;font-weight:650;background:#e1eee9}
+.warning{background:#fff3d8;border:1px solid #d9ab59;padding:10px 16px;text-align:left}
+#targetTable td:nth-child(2){color:#0c655c}#taxTable button{padding:1px 6px;color:#006a5c;border:0;text-decoration:underline;background:transparent}
+.focusHead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}.focusHead h2{font-style:italic}
+.empty{padding:.75em 0;color:#506460}.filters.top{justify-content:flex-start;gap:24px}.filters.top label{display:flex;gap:10px;align-items:center}
+[hidden]{display:none!important}@media(max-width:650px){header,main{padding:14px}.filters.top{gap:8px}.plots{display:block}section{padding:12px}.graph svg{min-width:320px}nav button{padding:8px}}
+</style></head><body><header><div><h1>宏基因组分箱与证据</h1><p id="origin"></p><a id="static" href="report.html">查看完整 QC、论文图表与原始汇总表</a> <a id="speciesFile" href="species_evidence_by_dataset.tsv">下载队列物种证据 TSV</a></div></header><main>
+<noscript>交互报告需要启用 JavaScript。完整静态报告见 report.html。</noscript>
+<div class="filters top"><label>队列<select id="dataset"></select></label><label>样本<select id="sample"></select></label></div>
+<div class="kpis" id="kpis" aria-live="polite"></div>
+<button id="qcBanner" class="warning" hidden></button>
+<nav aria-label="报告章节"><button data-view="overview" aria-pressed="true">队列概况</button><button data-view="species" aria-pressed="false">物种与样本</button><button data-view="audit" aria-pressed="false">证据核查</button></nav>
+<div id="overviewView"><section><div class="focusHead"><h2>从初筛到种级分箱</h2><label>计量单位 <select id="targetUnit"><option value="ppm">每百万输入读对</option><option value="pairs">读对数</option></select></label></div>
+<p>每行追踪一个类群。各行的三条柱从上到下表示初筛、最终类群、最终种级。按当前队列与样本选择计算。</p>
+<div class="plots"><div class="graph" id="targetChart"></div><div class="scroll" id="targetTable"></div></div><button data-save="targetChart">下载 SVG</button></section>
+<section><h2>队列比较</h2><p>总比例按读对数加权。样本中位数给予每个非空样本相同权重，可以看出深测序样本是否主导队列结果。</p><div class="scroll" id="cohortTable"></div><p id="versions" class="muted"></p><button id="exportCohorts">下载队列比较 TSV</button></section>
+<div class="plots"><section><h2>样本分辨率</h2><p class="legend">绿色为种级，蓝灰为较高分类层级，浅灰为未分类。每行分母为该样本的全部输入读对。</p><div class="graph" id="resolution"></div><div class="actions"><button data-save="resolution">下载 SVG</button><button id="prev">上一页</button><button id="next">下一页</button><small id="page"></small></div></section>
+<section><h2>分类证据的构成</h2><p class="legend">每个最终读对只计一次。横轴为所选样本中各类证据占全部输入的比例。</p><div class="graph" id="reasons"></div><button data-save="reasons">下载 SVG</button></section></div>
+</div><div id="speciesView" hidden><section><h2>物种检出与样本贡献</h2><p>检出率的分母为选区内所有非空样本。最高样本占比为该分类单元中读对最多的单一样本所占比例。每百万读对按所选样本的总输入归一化。</p>
+<div class="filters"><label>类群<select id="group"></select></label><label>层级<select id="rank"></select></label><label>物种名或 taxid<input id="query" type="search" placeholder="例如 Homo sapiens 或 9606"></label><label>排序<select id="sort"><option value="pairs">总读对</option><option value="seen">检出样本数</option><option value="peak">最高样本占比</option></select></label><button id="exportTax">下载当前筛选 TSV</button></div>
+<div class="plots"><div><h3>读对数排名 / 所选排序的前 12 项</h3><div class="graph" id="leaders"></div><button data-save="leaders">下载 SVG</button></div><div><h3>跨样本复现与单一样本集中度</h3><div class="graph" id="scatter"></div><button data-save="scatter">下载 SVG</button></div></div>
+<p id="taxCount" class="muted"></p><div class="scroll" id="taxTable"></div></section>
+<section id="focusSection" aria-live="polite"><div class="focusHead"><h2 id="focusTitle">物种明细</h2><button id="focusExport">下载逐样本 TSV</button></div><p id="focusNote"></p>
+<div class="plots"><div><h3>各样本每百万输入读对</h3><div class="graph" id="focusChart"></div><button data-save="focusChart">下载 SVG</button></div>
+<div><h3>分箱证据</h3><div class="scroll" id="focusEvidence"></div><p id="focusValidation" class="muted"></p></div></div><details><summary>逐样本计数与证据</summary><div class="scroll" id="focusTable"></div></details></section></div>
+<div id="auditView" hidden><section><h2>计数与证据核对</h2><p id="qcSummary"></p><div class="scroll" id="qcTable"></div><button id="qcExport">下载差异 TSV</button></section>
+<section id="sealSection" hidden><h2>威德尔海豹的种级标签经过复核后还剩多少？</h2><p id="sealNote"></p><div id="sealChart" class="graph"></div><button data-save="sealChart">下载 SVG</button></section>
+<section><h2>证据明细与独立验证</h2><p id="coverage"></p><div class="filters"><label>证据表<select id="measure"></select></label><label>筛选明细<input id="find" type="search" placeholder="样本、物种、证据或状态"></label><button id="exportDetail">下载当前明细 TSV</button></div><p id="meaning" class="muted"></p><p id="detailCount"></p><div class="scroll" id="detailTable"></div></section>
+</div><footer>物种分配、来源复核和独立标签准确率分别报告。食源相容物种只能提供来源线索。含人源读对支持人源 DNA 的存在，不能由此推断个人身份或族群。</footer></main>
+<script type="application/json" id="data">__DATA__</script><script>'use strict';
+const D=JSON.parse(document.getElementById('data').textContent);
+const el=id=>document.getElementById(id);
+const all='*', fmt=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
+const percent=(a,b)=>b?(100*a/b).toFixed(2)+'%':'NA';
+const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const list=(select,items,first)=>{select.replaceChildren();if(first)select.add(new Option(first,all));items.forEach(x=>select.add(new Option(x,x)));};
+const cohort=s=>s.sample.split('/')[0];
+const unique=arr=>Array.from(new Set(arr)).sort();
+const sum=(arr,f)=>arr.reduce((a,r)=>a+Number(f(r)),0);
+const meta={
+ status:['执行状态','每个样本一行。not_run 或 split_changed 表示该分析尚无可用结果。'],
+ seal_status:['威德尔海豹复核运行记录','每样本一行，记录是否实际运行及参考面板版本。'],
+ seal_bins:['威德尔海豹双端比对','9713 为原种级分箱，9712 为原属级分箱。每个 bin 的结局互斥，分母为该 bin 全部读对。'],
+ seal_loci:['威德尔海豹参考位置','每个点位窗口 10 kb。比较参考 accession、染色体区段、重复片段端点和跨样本相同窗口。'],
+ sources:['食源相容与人源线索','逐样本列出人、植物、哺乳动物及已列入食源词表的其他类群，保留种属层级和原分类证据。'],
+ panel:['人和植物的竞争面板','比较对象是否齐全、不同核基因组窗口数及最终种级读对。窗口数为截顶值。'],
+ support:['目标物种的分类证据','同一物种可有多种证据。此表只包含 split 预先记录的目标类群种级分配。'],
+ blast:['双端 BLAST 抽查','sampled_pairs 是该分箱实际抽查的读对数。参考范围与支持、冲突、分辨率不足等结局共同解释。'],
+ amr:['群落 AMR 标记','每百万输入读对归一化。基因家族信号不能确定宿主菌株或表型耐药。'],
+ viral:['病毒标签','此表复述原分类器的种级标签。零表示未见相符标签，解释时需结合材料与建库类型。'],
+ truth:['独立标签准确率','只针对提供的独立逐对真值。positives、called、tp 分别为真实阳性、判为阳性和真阳性。final 与 full_kraken 可按同一批标签比较。'],
+ fastq:['双端序列质量','按样本和 mate 汇总。q30 和 gc 以碱基数加权，范围 0–1。']
+};
+list(el('dataset'),unique(D.samples.map(cohort)),'全部队列');
+list(el('group'),unique(D.catalog.map(t=>t[2])),'全部类群');
+el('group').add(new Option('四个重点类群','__targets__')); el('group').value='__targets__';
+list(el('rank'),unique(D.catalog.map(t=>t[3])),'全部层级');
+if(D.catalog.some(t=>t[3]==='species'))el('rank').value='species';
+Object.entries(meta).forEach(([k,v])=>el('measure').add(new Option(v[0],k)));
+el('origin').textContent=D.preview?'公开汇总表重建 · 离线交互报告':'已发布样本 · 离线交互报告';
+if(D.preview){el('static').hidden=true;el('speciesFile').hidden=true;}
+let cohortRows=[], selected=[], names=new Set(), nNonempty=0, total=0, page=0, taxRows=[],detailRows=[],detailHeaders=[];
+const ns='http://www.w3.org/2000/svg';
+function svg(id,height,body,title){
+ const div=el(id);
+ div.innerHTML='<svg xmlns="'+ns+'" viewBox="0 0 640 '+height+'" role="img" aria-label="'+esc(title)+'" style="font:13px sans-serif;background:white"><title>'+esc(title)+'</title>'+body+'</svg>';
+}
+const txt=(x,y,t,extra='')=>'<text x="'+x+'" y="'+y+'" fill="#23424a" '+extra+'>'+esc(t)+'</text>';
+function rect(x,y,w,h,color,tip){
+ return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+color+'"><title>'+esc(tip)+'</title></rect>';
+}
+function bars(id,rows,title){
+ const max=Math.max(0,...rows.map(r=>r[1]));
+ let body='';
+ rows.forEach(([name,value,label],i)=>{
+  const y=i*29+9;
+  body+=txt(3,y+12,name.length>31?name.slice(0,30)+'…':name)+rect(235,y,max?305*value/max:0,15,'#248678',name+' · '+label)+txt(548,y+12,label);
+ });
+ svg(id,Math.max(48,rows.length*29+14),body||txt(4,27,'此选区没有记录'),title);
+}
+function resolution(){
+ const size=20, pages=Math.max(1,Math.ceil(selected.length/size));
+ page=Math.min(page,pages-1);
+ let body='';
+ selected.slice(page*size,page*size+size).forEach(({s},i)=>{
+  const y=i*23+10,n=Number(s.pairs);let x=225;
+  body+=txt(3,y+11,s.sample.length>31?'…'+s.sample.slice(-30):s.sample);
+  [['species_pairs','#087a70'],['higher_rank_pairs','#7398a2'],['unclassified_pairs','#dce4e1']].forEach(([k,color])=>{
+   const w=n?330*Number(s[k])/n:0;
+   body+=rect(x,y,w,13,color,s.sample+' · '+k+' '+fmt(s[k])+' / '+fmt(n));x+=w;
+  });
+  body+=txt(563,y+11,percent(+s.species_pairs,n));
+ });
+ svg('resolution',Math.max(48,Math.min(size,selected.length-page*size)*23+17),body,'样本种级、较高层级和未分类比例');
+ el('page').textContent=(page+1)+' / '+pages;el('prev').disabled=page===0;el('next').disabled=page+1===pages;
+}
+function table(id,headers,rows){
+ el(id).innerHTML='<table><thead><tr>'+headers.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(0,150).map(row=>'<tr>'+row.map(x=>'<td>'+esc(x??'NA')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+const taxHeaders=['taxid','name','group','rank','pairs','input_pairs','ppm','positive_samples','nonempty_samples','detected_pct','top_sample','top_sample_pairs','top_sample_pct'];
+const groupsOfInterest = ['human','plant','mammal','virus'];
+const groupNames = {human:'人源',plant:'植物',mammal:'非人哺乳动物',virus:'病毒'};
+let activeTaxon = null, focusRows = [], issues = [];
+const focusHeaders = ['sample','taxid','name','input_pairs','bin_pairs','ppm','decision_evidence','nuclear_panel','BLAST_sampled_pairs'];
+const issueHeaders = ['sample','scope','taxid','label','expected','observed','difference'];
+
+function showView(view){
+ for(const name of ['overview','species','audit']) el(name+'View').hidden=name!==view;
+ for(const button of document.querySelectorAll('button[data-view]')) button.setAttribute('aria-pressed',String(button.dataset.view===view));
+}
+document.querySelectorAll('button[data-view]').forEach(b=>b.onclick=()=>showView(b.dataset.view));
+el('qcBanner').onclick=()=>showView('audit');
+
+function targetProfile(){
+ const values=D.detail.targets.filter(r=>names.has(r.sample));
+ const useRate=el('targetUnit').value==='ppm';
+ const series=['initial_pairs','final_pairs','exact_pairs'];
+ const colors=['#a4bbb8','#4d8a91','#176457'];
+ const metrics=groupsOfInterest.map(group=>{
+  const rs=values.filter(r=>r.group===group);
+  return {group,counts:series.map(k=>sum(rs,r=>r[k])),positive:rs.filter(r=>Number(r.exact_pairs)>0).length};
+ });
+ const max=Math.max(1,...metrics.flatMap(r=>r.counts));
+ let drawing='';
+ for(const [i,row] of metrics.entries()){
+  const y=12+i*51;
+  drawing+=txt(5,y+21,groupNames[row.group]);
+  for(const [j,n] of row.counts.entries()){
+   const value=useRate?(total?1e6*n/total:0):n;
+   drawing+=rect(108,y+11*j,475*n/max,8,colors[j],groupNames[row.group]+' · '+['初筛','最终','种级'][j]+' '+fmt(value));
+  }
+ }
+ svg('targetChart',218,drawing,'四个类群的初筛、最终类群和种级分配');
+ const display=n=>useRate?(total?fmt(n*1e6/total):'NA'):fmt(n);
+ table('targetTable',['类群','初筛','最终','种级','有种级标签的样本'],metrics.map(r=>[groupNames[r.group],...r.counts.map(display),r.positive+' / '+nNonempty]));
+}
+el('targetUnit').onchange=targetProfile;
+
+function qcSummary(){
+ issues=D.detail.qc.filter(r=>names.has(r.sample));
+ const count=new Set(issues.map(r=>r.sample)).size;
+ el('qcSummary').textContent=issues.length?'当前选区有 '+fmt(issues.length)+' 条差异，涉及 '+count+' 个样本。差额为实际减预期，file_bytes 的单位为字节，其余为读对。':'当前选区内分箱计数与证据明细一致。物种归属准确率另需独立真值。';
+ el('qcTable').hidden=!issues.length;
+ table('qcTable',['样本','范围','taxid','名称或依据','预期','实际','差额'],issues.map(r=>issueHeaders.map(k=>r[k])));
+ el('qcExport').disabled=!issues.length;el('qcBanner').hidden=!issues.length;
+ el('qcBanner').textContent=fmt(issues.length)+' 条证据核对差异 · 查看受影响的样本与物种';
+}
+el('qcExport').onclick=()=>exportTable(issueHeaders,issues.map(r=>issueHeaders.map(k=>r[k])),'evidence_qc');
+
+function taxonProfile(id){
+ activeTaxon=id;
+ const t=D.catalog[id];
+ const focus=el('focusSection');
+ if(!t){focus.hidden=true;return;}
+ focus.hidden=false;
+ el('focusTitle').textContent=t[1]+' · '+t[0];
+ const target=t[3]==='species'&&groupsOfInterest.includes(t[2]);
+ const matching=(kind,key)=>D.detail[kind].filter(r=>names.has(r.sample)&&r[key]===t[0]);
+ const support=new Map();
+ for(const r of matching('support','taxid')){
+  const counts=support.get(r.sample)||new Map();
+  counts.set(r.evidence,(counts.get(r.evidence)||0)+Number(r.pairs));support.set(r.sample,counts);
+ }
+ const panels=new Map(matching('panel','taxid').map(r=>[r.sample,r.status]));
+ const blast=new Map(matching('blast','split_taxid').map(r=>[r.sample,r]));
+ const reasonTotals=new Map();
+ let positive=0, grand=0, uncertain=0, audited=0, agree=0;
+ focusRows=selected.map(({s,i})=>{
+  let n=0;
+  for(let j=0;j<D.bins[i].length;j+=2){if(D.bins[i][j]===id){n=D.bins[i][j+1];break;}}
+  grand+=n;if(n>0)positive++;
+  const counts=support.get(s.sample)||new Map();
+  const matched=Array.from(counts.values()).reduce((a,b)=>a+b,0)===n;
+  let label='NA';
+  if(n&&target){
+   if(matched){
+    label=Array.from(counts,([k,v])=>k+'='+v).join(' | ');
+    for(const [k,v] of counts)reasonTotals.set(k,(reasonTotals.get(k)||0)+v);
+   }else{uncertain++;label='NA · 证据计数不符';}
+  }
+  const audit=blast.get(s.sample);
+  if(audit){audited+=Number(audit.sampled_pairs);agree+=Number(audit.supports_bin_rank);}
+  return [s.sample,t[0],t[1],Number(s.pairs),n,+s.pairs?1e6*n/s.pairs:'NA',label,panels.get(s.sample)||'NA',audit?audit.sampled_pairs:'NA'];
+ }).sort((a,b)=>b[4]-a[4]||a[0].localeCompare(b[0]));
+ el('focusNote').textContent=(groupNames[t[2]]||t[2])+' · '+t[3]+' · '+fmt(grand)+' 对 · 有标签样本 '+positive+' / '+nNonempty+'。'+(grand?'最高贡献样本 '+focusRows[0][0]+'（'+percent(focusRows[0][4],grand)+'）。':'');
+ if(t[2]==='plant'||t[2]==='human'){
+  const eligible=D.detail.panel.filter(r=>names.has(r.sample)&&r.taxid===t[0]&&Number(r.eligible)===1).length;
+  if(panels.size)el('focusNote').textContent+=' 具备近缘竞争面板的样本 '+eligible+' / '+nNonempty+'。';
+ }
+ if(uncertain)el('focusNote').textContent+=' 有 '+uncertain+' 个阳性样本的证据计数不符。';
+ const clean=r=>r.map((v,i)=>i===5&&v!=='NA'?Number(v.toFixed(3)):v);
+ table('focusTable',['样本','taxid','物种','总读对','分箱读对','ppm','分箱依据','核面板状态','BLAST 抽查读对'],focusRows.map(clean));
+ table('focusEvidence',['已核对样本的依据','读对'],reasonTotals.size?Array.from(reasonTotals,([k,v])=>[k,fmt(v)]):[[target?'可核对的证据':'该类群或层级未汇入重点证据表','NA']]);
+ el('focusValidation').textContent=audited?'BLAST 抽查 '+fmt(audited)+' 对，其中 '+fmt(agree)+' 对支持原分类层级。':'当前选区没有该分箱的 BLAST 抽查读对。';
+ const top=focusRows.filter(r=>r[4]>0&&r[5]!=='NA').sort((a,b)=>b[5]-a[5]||a[0].localeCompare(b[0])).slice(0,12);
+ bars('focusChart',top.map(r=>[r[0],r[5],fmt(r[5])]),'该物种每百万输入读对最高的十二个样本');
+}
+el('focusExport').onclick=()=>exportTable(focusHeaders,focusRows,'taxon_by_sample');
+
+function taxa(){
+ const g=el('group').value,r=el('rank').value,q=el('query').value.trim().toLowerCase(),sort=el('sort').value;
+ const vals=new Map();
+ for(const {s,i} of selected){
+  const v=D.bins[i];
+  for(let j=0;j<v.length;j+=2){
+   const id=v[j],n=v[j+1],t=D.catalog[id];
+   if(!n||(g==='__targets__'?!groupsOfInterest.includes(t[2]):g!==all&&t[2]!==g)||(r!==all&&t[3]!==r)||(q&&!t[1].toLowerCase().includes(q)&&!t[0].includes(q)))continue;
+   let a=vals.get(id);
+   if(!a){a={id,t,pairs:0,seen:0,peakN:0,top:''};vals.set(id,a);}
+   a.pairs+=n;a.seen++;
+   if(n>a.peakN||(n===a.peakN&&s.sample<a.top)){a.peakN=n;a.top=s.sample;}
+  }
+ }
+ const ordered=Array.from(vals.values());
+ for(const a of ordered)a.peak=a.peakN/a.pairs;
+ ordered.sort((a,b)=>b[sort]-a[sort]||b.pairs-a.pairs||a.t[0].localeCompare(b.t[0]));
+ taxRows=ordered.map(a=>[...a.t,a.pairs,total,Number((1e6*a.pairs/total).toFixed(4)),a.seen,nNonempty,Number((100*a.seen/nNonempty).toFixed(2)),a.top,a.peakN,Number((100*a.peak).toFixed(2))]);
+ table('taxTable',taxHeaders,taxRows);
+ el('taxTable').querySelectorAll('tbody tr').forEach((row,i)=>{
+  const link=document.createElement('button');link.textContent=ordered[i].t[1];
+  link.onclick=()=>{taxonProfile(ordered[i].id);el('focusSection').scrollIntoView({block:'start'});};
+  row.cells[1].replaceChildren(link);
+ });
+ let focusId=ordered.some(a=>a.id===activeTaxon)?activeTaxon:ordered[0]?.id;
+ // An exact lookup may be absent in this cohort but present elsewhere in the report.
+ if(focusId===undefined&&q){
+  const id=D.catalog.findIndex(t=>(t[0]===q||t[1].toLowerCase()===q)&&(r===all||r===t[3])&&
+   (g===all||(g==='__targets__'?groupsOfInterest.includes(t[2]):g===t[2])));
+  if(id!==-1)focusId=id;
+ }
+ taxonProfile(focusId);
+ el('taxCount').textContent=fmt(taxRows.length)+' 项，屏幕最多显示 150 项。下载包括当前筛选的全部行。';
+ bars('leaders',ordered.slice(0,12).map(a=>[a.t[1],a.pairs,fmt(a.pairs)]),'所选分类单元的读对数');
+ let b=rect(52,10,555,185,'#eef5f3','');
+ const cloud=new Map();
+ for(const a of ordered){
+  const x=Math.round(52+555*a.seen/nNonempty),y=Math.round(195-185*a.peak);
+  const key=x+','+y, p=cloud.get(key)||{x,y,n:0,first:a.t[1]};
+  p.n++;cloud.set(key,p);
+ }
+ for(const p of cloud.values())b+='<circle cx="'+p.x+'" cy="'+p.y+'" r="'+Math.min(8,2+Math.log2(p.n))+'" fill="#06756e" fill-opacity=".56"><title>'+esc(p.first+' · 该位置 '+p.n+' 个分类单元')+'</title></circle>';
+ b+=txt(0,22,'100%')+txt(12,196,'0%')+txt(49,214,'0%')+txt(570,214,'100%')+txt(135,237,'横轴：样本检出率　纵轴：最高样本占比');
+ svg('scatter',248,b,'各分类单元的样本检出率与单一样本贡献');
+}
+function evidence(){
+ const k=el('measure').value,q=el('find').value.trim().toLowerCase();
+ const data=D.detail[k]||[];
+ const matches=data.filter(x=>names.has(x.sample)&&(!q||Object.values(x).some(v=>String(v).toLowerCase().includes(q))));
+ detailHeaders=data.length?Object.keys(data[0]):[];
+ detailRows=matches.map(x=>detailHeaders.map(h=>x[h]));
+ el('meaning').textContent=meta[k][1];el('detailCount').textContent=matches.length?fmt(matches.length)+' 行，屏幕最多显示 150 行。':'此选区没有可展示记录。执行情况见上方及“执行状态”表。';
+ table('detailTable',detailHeaders,detailRows);el('exportDetail').disabled=!detailRows.length;
+}
+const cohortCols=['dataset','samples','nonempty_samples','input_pairs','species_pairs','pooled_species_pct','median_sample_species_pct','higher_rank_pct','unclassified_pct'];
+function cohortTable(ss){
+ const groups=new Map();
+ for(const s of ss){const d=cohort(s);if(!groups.has(d))groups.set(d,[]);groups.get(d).push(s);}
+ cohortRows=Array.from(groups,([d,rows])=>{
+  const n=sum(rows,s=>s.pairs), species=sum(rows,s=>s.species_pairs);
+  const rates=rows.filter(s=>+s.pairs>0).map(s=>100*s.species_pairs/s.pairs).sort((a,b)=>a-b);
+  const i=Math.floor(rates.length/2);
+  const med=rates.length?(rates.length%2?rates[i]:(rates[i]+rates[i-1])/2).toFixed(3):'NA';
+  const pct=x=>n?(100*x/n).toFixed(3):'NA';
+  return [d,rows.length,rates.length,n,species,pct(species),med,pct(sum(rows,s=>s.higher_rank_pairs)),pct(sum(rows,s=>s.unclassified_pairs))];
+ });
+ table('cohortTable',['队列','样本','非空样本','输入读对','种级读对','合并种级 %','样本种级中位 %','较高层级 %','未分类 %'],cohortRows);
+ const methods=unique(ss.map(s=>s.code)).length, dbs=unique(ss.map(s=>s.database)).length;
+ el('versions').textContent='当前选区有 '+methods+' 个记录的方法签名和 '+dbs+' 个分类库签名。逐样本版本见 samples.tsv。';
+}
+function refresh(){
+ selected=D.samples.map((s,i)=>({s,i})).filter(({s})=>(el('dataset').value===all||cohort(s)===el('dataset').value)&&(el('sample').value===all||s.sample===el('sample').value));
+ names=new Set(selected.map(x=>x.s.sample));const ss=selected.map(x=>x.s);
+ nNonempty=ss.filter(s=>+s.pairs>0).length;total=sum(ss,s=>s.pairs);
+ const exact=sum(ss,s=>s.species_pairs),higher=sum(ss,s=>s.higher_rank_pairs),unc=sum(ss,s=>s.unclassified_pairs);
+ el('kpis').innerHTML=[['已完成样本',fmt(ss.length)],['输入读对',fmt(total)],['种级读对',percent(exact,total)],['较高层级',percent(higher,total)],['未分类',percent(unc,total)]].map(([l,v])=>'<div>'+l+'<b>'+v+'</b></div>').join('');
+ targetProfile();qcSummary();cohortTable(ss);resolution();const reasons=new Map();
+ for(const x of D.detail.evidence)if(names.has(x.sample))reasons.set(x.evidence,(reasons.get(x.evidence)||0)+Number(x.pairs));
+ bars('reasons',Array.from(reasons).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,total?100*v/total:0,percent(v,total)]),'分类证据占全部输入读对比例');
+ const status=D.detail.status.filter(x=>names.has(x.sample)&&x.state==='complete');
+ const count=k=>status.filter(x=>x[k]==='complete').length;
+ el('coverage').textContent='当前选区 '+ss.length+' 个样本。证据汇总完成 '+status.length+'，BLAST 完成 '+count('blast')+'，AMR 完成 '+count('amr')+'，有独立真值标签 '+ss.filter(x=>Number(x.truth_pairs)>0).length+'，逐对核查 FASTQ '+ss.filter(x=>['bins','raw_and_bins'].includes(x.integrity)).length+'。';
+ if(!D.detail.status.length)el('coverage').textContent='本报告的输入未提供 refine 执行记录。BLAST、AMR 的覆盖情况未知。当前选区有独立真值标签的样本 '+ss.filter(x=>Number(x.truth_pairs)>0).length+' 个。';
+ const seal=(D.detail.seal_bins||[]).filter(x=>names.has(x.sample)&&String(x.bin_taxid)==='9713');
+ el('sealSection').hidden=!seal.length;
+ if(seal.length){
+  const panelCount=new Set(seal.map(x=>x.panel_id)).size;
+  el('sealNote').textContent='按所选样本合计，每项单位为读对。种级分箱使用 taxid 9713。属级分箱 9712 单列在证据表中。参考面板版本数 '+panelCount+'。';
+  const categories=[['全部种级分箱','tested_pairs'],['成对支持核染色体','target_nuclear'],['其他或未定位 contig','target_other_contig'],['两端支持其他分类单元','alternative_taxon'],['海豹科内共享','shared_phocid']];
+  bars('sealChart',categories.map(([label,k])=>[label,sum(seal,r=>r[k]),fmt(sum(seal,r=>r[k]))]),'威德尔海豹种级标签序列复核');
+ }
+ taxa();evidence();
+}
+function chooseDataset(){
+ const ds=el('dataset').value;
+ list(el('sample'),D.samples.filter(s=>ds===all||cohort(s)===ds).map(s=>s.sample),'全部样本');
+ page=0;refresh();
+}
+function download(content,type,file){
+ const url=URL.createObjectURL(new Blob([content],{type})),link=document.createElement('a');
+ link.href=url;link.download=file;link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+function exportTable(headers,rows,name){
+ const field=v=>String(v??'NA').replace(/[\t\r\n]/g,' ');
+ download([headers,...rows].map(r=>r.map(field).join('\t')).join('\n')+'\n','text/tab-separated-values;charset=utf-8',name+'.tsv');
+}
+el('dataset').onchange=chooseDataset;el('sample').onchange=()=>{page=0;refresh();};
+for(const id of ['group','rank','sort'])el(id).onchange=taxa;
+el('query').oninput=taxa;el('find').oninput=evidence;el('measure').onchange=evidence;
+el('prev').onclick=()=>{page--;resolution();};el('next').onclick=()=>{page++;resolution();};
+el('exportCohorts').onclick=()=>exportTable(cohortCols,cohortRows,'cohort_comparison');
+el('exportTax').onclick=()=>exportTable(taxHeaders,taxRows,'taxa_selection');
+el('exportDetail').onclick=()=>exportTable(detailHeaders,detailRows,el('measure').value+'_selection');
+document.querySelectorAll('[data-save]').forEach(b=>b.onclick=()=>{const id=b.dataset.save;download(el(id).querySelector('svg').outerHTML,'image/svg+xml',id+'.svg');});
+chooseDataset();
+</script></body></html>

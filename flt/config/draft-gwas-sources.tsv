@@ -1,0 +1,10 @@
+GWAS	Trait	GWAS URL	Population	Sample size (N)
+Exposure	Food-liking traits	https://www.ebi.ac.uk/gwas/publications/35585065	European ancestry; UK Biobank	161625
+Outcome	All-cause dementia	https://r13.finngen.fi/pheno/F5_DEMENTIA	European ancestry (Finnish); FinnGen R13	494129
+Outcome	Any stroke	https://www.ebi.ac.uk/gwas/studies/GCST90104539	European ancestry; GIGASTROKE	1308460
+Outcome	Sleep disorders	https://r13.finngen.fi/pheno/SLEEP	European ancestry (Finnish); FinnGen R13	495843
+Outcome	Anxiety disorders	https://figshare.com/articles/dataset/anx2026/31389910	European ancestry; PGC-ANX2026, excluding UTAH	851685
+Outcome	Major depressive disorder	https://figshare.com/articles/dataset/GWAS_summary_statistics_for_major_depression_PGC_MDD2025_/27061255	European ancestry; PGC-MDD2025, excluding UK Biobank and 23andMe	1639572
+Covariate	Physical activity	https://www.ebi.ac.uk/gwas/studies/GCST006099	European ancestry; UK Biobank	91084
+Covariate	Household income	https://opengwas.io/datasets/ukb-b-7408	European ancestry; UK Biobank (MRC-IEU)	397751
+Covariate	Education	https://opengwas.io/datasets/ukb-b-6134	European ancestry; UK Biobank (MRC-IEU)	307897

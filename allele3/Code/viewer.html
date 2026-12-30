@@ -1,0 +1,90 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>allele3 · 五期等位基因频率与排名</title><style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px clamp(12px,3vw,46px);max-width:1590px;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif;color:#142e42;background:#fff}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,2.4vw,40px);letter-spacing:-.6px;line-height:1.3;margin:6px 0 12px}h2{font-size:18px;margin:0 0 8px}small{color:#376575;letter-spacing:1.2px;font-weight:700}
+header{border-bottom:1px solid #b9cfd7;padding-bottom:18px}nav,.tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}nav{margin:17px 0 10px}
+button,select,input{font:inherit;border:1px solid #cfdee3;border-radius:6px;padding:6px 11px;background:white;color:#254662;min-width:0;max-width:100%}button{cursor:pointer}button:hover{background:#eaf5f6}button[aria-pressed=true]{background:#173c50;color:white;border-color:#173c50}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #60b9bb}
+main{display:grid;grid-template-columns: minmax(0,1.92fr) minmax(340px,1fr);gap:22px;margin-top:16px}aside{padding:17px;background:#f2f7f8;border-radius:10px;min-width:0}article{min-width:0}
+#chart{display:block;width:100%;height:auto}svg text{font-family:Arial,'Microsoft YaHei',sans-serif;pointer-events:none}path[data-i]{cursor:pointer;transition:opacity .14s}path[data-i]:focus{outline:none;stroke:#132c42;stroke-width:1.5px}#explain,#tip{min-height:36px;color:#315266;margin-bottom:6px}#tip{background:#f3f7fa;padding:9px 11px;border-left:4px solid #387d87}
+.tools{font-size:14px}#filter{margin-bottom:8px}#filter button{font-weight:600}#filter button:not(:first-child)::before{content:'●';margin-right:6px;color:var(--a)}#filter button[aria-pressed=true]:not(:first-child){color:var(--a);background:#fff;border-color:var(--a);box-shadow:inset 0 -2px var(--a)}
+table{border-collapse:collapse;width:100%;text-align:right;font-size:14px;font-variant-numeric:tabular-nums}th,td{padding:5px 4px;border-bottom:1px solid #ccdee4}th:first-child,td:first-child{text-align:left}#site{width:100%;margin:7px 0 12px}#query{flex:1;width:100%}
+#who{font-weight:700;margin-bottom:4px}#results{margin:6px 0;color:#385566;font-size:13px}#detail{display:block;width:100%;margin:6px 0}
+#note,footer{font-size:13px;color:#486274}footer{margin-top:24px;border-top:1px solid #c9dbe2;padding:14px 0}footer p{margin:5px 0}
+#download{color:#075f59;font-weight:600;margin-top:10px}#msg{font-weight:600;font-size:14px;margin:10px 0}
+@media(max-width:980px){main{grid-template-columns:100%}body{padding:14px}button{font-size:13px;padding:6px 8px}aside{padding:12px}#explain,#tip{font-size:13px}table{font-size:13px}}
+</style>
+<header><small>ALLELE3　/　GRCh38　·　10,000 YEARS</small><h1>同一位点，哪个碱基排在前面？</h1><p>横向看频率名次，纵向从距今 8,000–10,000 年读到现代。颜色跟随固定碱基，流带宽度与位点数成正比。点击一条流带，查看它包含的位点。</p></header>
+<nav id="panels"></nav><div id="explain"></div>
+<main><article><div class="tools" id="filter"></div><div id="canvas"><svg id="chart" viewBox="0 0 953 574" aria-label="五期等位基因排名流向图"></svg></div>
+<div id="tip" aria-live="polite"></div><div id="msg"></div>
+<h2>当前图中各位点的平均频率</h2><table id="means"></table></article>
+<aside><h2>逐个位点查看</h2><div class="tools"><input id="query" type="search" placeholder="输入 rsID 或 chr11:6892926" aria-label="搜索当前列表" autocomplete="off"><button id="reset">清除筛选</button></div>
+<p id="results"></p><select id="site" aria-label="在当前位点中选择"></select>
+<div id="who"></div><svg viewBox="0 0 400 280" id="detail" aria-label="单个位点的频率排名图"></svg>
+<table id="numbers"></table><button id="download">导出所选位点的 CSV</button><p id="note"></p></aside></main>
+<footer><p><b>图的分母</b>　每个位点贡献三条路径。每一段连接相邻样本中同一位点的同一碱基。节点内重新汇总，追踪完整五期请点选单个位点。深色表示名次改变，浅色表示名次保持。右侧数字统计有任意一对严格反转的位点，同一时期内每个位点只算一次。</p>
+<p><b>REF* 的含义</b>　以 AN − AC₁ − AC₂ 计算剩余拷贝。若三种碱基已完整覆盖该位点，它就等于 REF。这里没有对第四种碱基单独计数。可测 ALT3 的另外 9 个位点与这组位点没有交集。</p>
+<p><b>相等计数</b>　全体图采用 1 + 严格高于该碱基的碱基数作为名次，频率相同可占同一名次。进入或离开并列会改变显示名次，只有频率差由正转负或由负转正才记为严格反转。单个位点图中同名次按固定颜色顺序并排显示。</p>
+<p><b>解读范围</b>　ALT1、ALT2 的碱基身份由现代 gnomAD 总体频率固定。比较对象为四组古代样本和一组现代对照，频率基于推断基因型。流带不代表碱基突变、谱系传递或选择证据。早期样本量较小，容易出现抽样波动。</p></footer>
+<script>
+const data=@@DATA@@;
+const $=id=>document.getElementById(id),labels=['REF*','ALT1','ALT2'],age=['8–10','5–8','2–5','0–2','现代'],T=['oldest','early','middle','recent','modern'];
+const panels={switch:['换位放大','仅看五期名次明确、至少改变过一次顺序的位点。上下两期中，相同颜色跨列表示该碱基换了名次。'],all:['全部位点','五期都用同一批 3,456 个位点。75 个位点在至少一期有相等计数，按共享名次绘制。'],strict:['五期均可排序','五期均无相等计数的全部位点，包括顺序始终未变的 2,722 个位点。'],margin2:['双侧差距 >2 个百分点','五期名次明确，且至少一对碱基在相邻两期严格反转，反转两端频率差的绝对值均大于 2 个百分点。图中保留其余时期全部流向。']};
+let view='switch',which=-1,edge=null,listed=[],focus=[],pref=data.rows.findIndex(r=>r[1]=='rs1463177');
+const num=v=>v.toLocaleString('en-US'),freq=(id,i,k)=>data.rows[id][3][i][k]*50/data.people[i];
+const txt=(x,y,s,fill='#153345',sz=16,an='middle',b=600)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+an+'" dominant-baseline="central" fill="'+fill+'" font-size="'+sz+'" font-weight="'+b+'">'+s+'</text>';
+const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"/>';
+function arc(a,b,c,d,w){let z=(d-b)*.45;return 'M'+[a,b]+' C'+[a,b+z,c,d-z,c,d]+' L'+[c+w,d]+' C'+[c+w,d-z,a+w,b+z,a+w,b]+' Z'}
+function descr(j){let [i,k,r,u,a,b,c,d,w,n]=data.db[view].links[j];return labels[k]+'　'+age[i]+' → '+age[i+1]+'　从第 '+(r+1)+' 名到第 '+(u+1)+' 名　·　'+num(n)+' 个位点'}
+function highlight(j){
+ $('tip').textContent=j===null?'选择流带查看位点列表。点击同一条流带可解除筛选。':descr(j);
+ document.querySelectorAll('#chart path').forEach(p=>{const id=+p.dataset.i;const l=data.db[view].links[id];p.style.opacity=(j!==null&&j!==id)?.12:(which!==-1&&l[1]!==which)?.07:l[2]===l[3]?.80:.92})
+}
+function draw(){
+ const db=data.db[view];let str=txt(65,27,'千年前','#476373',14,'end')+txt(915,27,'反转位点','#476373',14);
+ db.headings.forEach(([x,i])=>str+=txt(x,27,['第 1 名','第 2 名','第 3 名'][i],'#153345',19));
+ for(let i=0;i<5;i++){str+=txt(65+29*i,65+117.5*i,age[i],'#244961',16,'end');if(i<4)str+=txt(915,124+117.5*i,db.events[i],'#163347',20)}
+ db.links.forEach(([i,k,r,u,a,b,c,d,w,n],j)=>{
+ let enabled=which===-1||which===k;
+ str+='<path d="'+arc(a,b,c,d,w)+'" fill="'+(r===u?data.pale:data.colors)[k]+'" tabindex="'+(enabled?0:-1)+'" role="button" aria-label="'+descr(j)+'" style="pointer-events:'+(enabled?'auto':'none')+'" data-i="'+j+'"/>'});
+ db.nodes.forEach(([i,r,k,a,b,w,z])=>{str+=rect(a,b-11.5,w,23,data.colors[k]);if(w>=num(z).length*8.2+4)str+=txt(a+w/2,b,num(z),'white',14.6)});
+ $('chart').innerHTML=str;
+ document.querySelectorAll('#chart path').forEach(p=>{
+ let j=+p.dataset.i;p.onpointerenter=p.onfocus=()=>highlight(j);p.onblur=p.onpointerleave=()=>highlight(edge);
+ p.onclick=()=>{edge=edge===j?null:j;$('query').value='';highlight(edge);list()};p.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();p.onclick()}}
+ });
+ $('explain').textContent=panels[view][1];
+ $('msg').textContent='每期 '+num(db.ids.length)+' 个位点，共 '+num(db.ids.length*3)+' 条碱基路径。右侧按位点去重。';
+ $('means').innerHTML='<tr><th>千年前</th><th>人数</th>'+labels.map((z,k)=>'<th style="color:'+data.colors[k]+'">'+z+'</th>').join('')+'</tr>'+data.means[view].map((v,i)=>'<tr><td>'+age[i]+'</td><td>'+num(data.people[i])+'</td>'+v.map(n=>'<td>'+n.toFixed(2)+'%</td>').join('')+'</tr>').join('');
+ [...$('panels').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===view));
+ [...$('filter').children].forEach((b,i)=>b.setAttribute('aria-pressed',which===i-1));
+ highlight(edge);list()
+}
+function list(){
+ let db=data.db[view],q=$('query').value.trim().toLowerCase().replaceAll(',','');listed=db.ids;
+ if(edge!==null){let [i,k,r,u]=db.links[edge];listed=listed.filter(id=>data.rows[id][4][i][k]===r&&data.rows[id][4][i+1][k]===u)}
+ const n=listed.length;if(q)listed=listed.filter(id=>data.rows[id].slice(0,2).join(' ').toLowerCase().includes(q));
+ $('results').textContent=(edge!==null?'已选流带':'当前分组')+'　'+num(listed.length)+' / '+num(n)+' 个位点';
+ $('site').replaceChildren(...listed.map(id=>new Option(data.rows[id][0]+'  '+data.rows[id][1],id)));
+ if(listed.includes(pref))$('site').value=pref;
+ detail()
+}
+function detail(){
+ const exists=listed.length>0;$('download').disabled=$('site').disabled=!exists;
+ if(!exists){$('numbers').innerHTML=$('note').textContent=$('detail').innerHTML='';$('who').textContent='当前筛选无匹配。可切换到全部位点再查询。';return}
+ let id=+$('site').value;let [pos,rs,bases,x,rank]=data.rows[id];$('who').textContent=pos+'   '+rs;
+ let xx=(i,k)=>64+rank[i].map((v,u)=>+(v<rank[i][k]||v===rank[i][k]&&u<k)).reduce((a,b)=>a+b)*114;
+ let str=txt(51,12,'千年前','#456474',12,'end');let table='<tr><th>千年前</th>'+labels.map((v,k)=>'<th style="color:'+data.colors[k]+'">'+v+' '+bases[k]+'</th>').join('')+'</tr>';
+ for(let i=0;i<4;i++)for(let k=0;k<3;k++)str+='<path d="'+arc(xx(i,k),56+i*55,xx(i+1,k),83+i*55,103)+'" fill="'+(rank[i][k]===rank[i+1][k]?data.pale:data.colors)[k]+'" opacity=".72"/>';
+ for(let i=0;i<5;i++){
+ let y=42+i*55;str+=txt(52,y,age[i],'#294965',13,'end');table+='<tr><td>'+age[i]+'</td>';
+ for(let k=0;k<3;k++){let a=xx(i,k);str+=rect(a,y-14,103,28,data.colors[k])+txt(a+51.5,y,bases[k]+'  '+freq(id,i,k).toFixed(2)+'%','white',13.8);table+='<td>'+x[i][k]+' / '+data.people[i]*2+'</td>'} table+='</tr>'}
+ if(rank.every(a=>new Set(a).size===3))for(let k=0;k<3;k++)str+=txt(115.5+114*k,12,'第 '+(k+1)+' 名','#234559',13);
+ $('detail').innerHTML=str;$('numbers').innerHTML=table;$('note').textContent='表格给出拷贝数与总数。'+(rank.some(a=>new Set(a).size<3)?'该位点有相等计数。':'')
+}
+Object.entries(panels).forEach(([v,a])=>{let b=document.createElement('button');b.textContent=a[0]+'  '+num(data.db[v].ids.length);b.dataset.v=v;b.onclick=()=>{view=v;edge=null;which=-1;$('query').value='';draw()};$('panels').append(b)});
+['全部颜色',...labels].forEach((v,i)=>{let b=document.createElement('button');b.textContent=v;b.style.setProperty('--a',data.colors[i-1]||'#234');b.onclick=()=>{which=i-1;edge=null;draw()};$('filter').append(b)});
+$('reset').onclick=()=>{edge=null;which=-1;$('query').value='';draw()};$('site').onchange=()=>{pref=+$('site').value;detail()};$('query').oninput=list;
+$('download').onclick=()=>{let rows=['chrom,pos,rsid,period,identity,base,AC,AN,percent,rank'];for(let id of listed){let [pos,rs,b,x,r]=data.rows[id];for(let i=0;i<5;i++)for(let k=0;k<3;k++)rows.push([...pos.split(':'),rs,T[i],labels[k],b[k],x[i][k],2*data.people[i],freq(id,i,k).toFixed(8),r[i][k]+1].join(','))}
+let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='allele3_'+view+'_'+(edge===null?'panel':'flow'+edge)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};draw();
+</script></html>

@@ -1,0 +1,156 @@
+{
+  "traits": {
+    "ad": {"grch": 38, "schema": "ad", "missing_n": "median"},
+    "asthma.AFR": {"grch": 38, "schema": "asthma", "missing_n": "median"},
+    "asthma.AMR": {"grch": 38, "schema": "asthma", "missing_n": "median"},
+    "asthma.EAS": {"grch": 38, "schema": "asthma", "missing_n": "median"},
+    "asthma.EUR": {"grch": 38, "schema": "asthma", "missing_n": "median"},
+    "asthma.SAS": {"grch": 38, "schema": "asthma", "missing_n": "median"},
+    "bip.AFR": {"grch": 37, "schema": "bip", "missing_n": "median"},
+    "bip.EAS": {"grch": 37, "schema": "bip", "missing_n": "median"},
+    "bip.EUR": {"grch": 37, "schema": "bip", "missing_n": "median"},
+    "ca_breast.AFR": {"grch": 38, "schema": "ca_breast", "missing_n": "median"},
+    "ca_breast.EAS": {"grch": 38, "schema": "ca_breast", "missing_n": "median"},
+    "ca_breast.EUR": {"grch": 37, "schema": "ca_breast.EUR", "n": 247173, "n_source": "release_total"},
+    "cvd_cad.AFR": {"grch": 37, "schema": "cvd_cad", "missing_n": "median", "allow_builds": {"X": [37, 38]}},
+    "cvd_cad.ALL": {"grch": 37, "schema": "cvd_cad", "missing_n": "median", "allow_builds": {"X": [37, 38]}, "role": "pooled"},
+    "cvd_cad.EUR": {"grch": 37, "schema": "cvd_cad", "missing_n": "median", "allow_builds": {"X": [37, 38]}},
+    "cvd_cad.HIS": {"grch": 37, "schema": "cvd_cad", "missing_n": "median", "allow_builds": {"X": [37, 38]}},
+    "cvd_cad.XXX": {"grch": 37, "schema": "cvd_cad.XXX", "missing_n": "median", "role": "reference"},
+    "cvd_cad.XXX.EUR": {"grch": 37, "schema": "cvd_cad.XXX.EUR", "missing_n": "median", "role": "reference"},
+    "cd.EAS": {"grch": 38, "schema": "cd", "n": 22828, "n_source": "release_total"},
+    "cd.EUR": {"grch": 37, "schema": "cd.EUR", "n": 40266, "n_source": "release_total"},
+    "cvd_afib.EAS": {"grch": 37, "schema": "cvd_afib", "n": 36792, "n_source": "release_total"},
+    "cvd_afib.EUR": {"grch": 38, "schema": "cvd_afib.EUR", "missing_n": "median"},
+    "eduNcog": {"grch": 37, "schema": "eduNcog", "n": 510795, "n_source": "NonCog_effective_GCST90011874"},
+    "eduYcog": {"grch": 37, "schema": "eduNcog", "n": 257700, "n_source": "Cog_effective_GCST90011875"},
+    "gout.EAS": {"grch": 37, "schema": "cvd_afib.EUR", "missing_n": "median"},
+    "gout.EUR": {"grch": 37, "schema": "cvd_afib.EUR", "missing_n": "median"},
+    "height.AFR": {"grch": 37, "schema": "height", "missing_n": "median"},
+    "height.ALL": {"grch": 37, "schema": "height", "missing_n": "median", "role": "pooled"},
+    "height.EAS": {"grch": 37, "schema": "height", "missing_n": "median"},
+    "height.EUR": {"grch": 37, "schema": "height", "missing_n": "median"},
+    "height.HIS": {"grch": 37, "schema": "height", "missing_n": "median"},
+    "height.SAS": {"grch": 37, "schema": "height", "missing_n": "median"},
+    "ldl.AFR": {"grch": 37, "schema": "ldl", "missing_n": "median"},
+    "ldl.ALL": {"grch": 37, "schema": "ldl.ALL", "missing_n": "median", "role": "pooled"},
+    "ldl.EAS": {"grch": 37, "schema": "ldl", "missing_n": "median"},
+    "ldl.EUR": {"grch": 37, "schema": "ldl", "missing_n": "median"},
+    "ldl.HIS": {"grch": 37, "schema": "ldl", "missing_n": "median"},
+    "ldl.SAS": {"grch": 37, "schema": "ldl", "missing_n": "median"},
+    "mdd.ALL": {"grch": 37, "schema": "mdd", "missing_n": "median", "role": "pooled"},
+    "mdd": {"grch": 37, "schema": "mdd", "missing_n": "median"},
+    "poag.AFR": {"grch": 38, "schema": "poag", "n": 11275, "n_source": "release_total"},
+    "poag.ALL": {"grch": 38, "schema": "poag.ALL", "n": 2607235, "n_source": "POAG_nominal_only_not_MTAG_Neff", "role": "pooled"},
+    "poag.EAS": {"grch": 37, "schema": "poag.EAS", "n": 46523, "n_source": "release_total"},
+    "poag.EUR": {"grch": 37, "schema": "poag.EAS", "n": 192702, "n_source": "release_total"},
+    "ca_prostate.AFR": {"grch": 37, "schema": "ca_prostate", "n": 80999, "n_source": "release_total"},
+    "ca_prostate.AMR": {"grch": 37, "schema": "ca_prostate", "n": 30336, "n_source": "release_total"},
+    "ca_prostate.EAS": {"grch": 37, "schema": "ca_prostate", "n": 106599, "n_source": "release_total"},
+    "ca_prostate.EUR": {"grch": 37, "schema": "ca_prostate", "n": 726828, "n_source": "release_total"},
+    "ra.EAS": {"grch": 37, "schema": "ra", "n": 173633, "n_source": "release_total"},
+    "ra.EUR": {"grch": 37, "schema": "ra", "n": 97173, "n_source": "release_total"},
+    "stroke_i.AFR": {"grch": 37, "schema": "stroke_i", "n": 20924, "n_source": "release_total"},
+    "stroke_i.ALL": {"grch": 37, "schema": "stroke_i", "n": 1590566, "n_source": "release_total", "role": "pooled"},
+    "stroke_i.EAS": {"grch": 37, "schema": "stroke_i", "n": 256274, "n_source": "release_total"},
+    "stroke_i.EUR": {"grch": 37, "schema": "stroke_i", "n": 1296908, "n_source": "release_total"},
+    "stroke_i.HIS": {"grch": 37, "schema": "stroke_i", "n": 5326, "n_source": "release_total"},
+    "stroke_i.SAS": {"grch": 37, "schema": "stroke_i", "n": 11134, "n_source": "release_total"},
+    "uc.EAS": {"grch": 38, "schema": "cd", "n": 22318, "n_source": "release_total"},
+    "uc.EUR": {"grch": 37, "schema": "cd.EUR", "n": 45975, "n_source": "release_total"}
+  },
+  "schemas": {
+    "ad": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value variant_id rs_id N_cases N_controls Neff_cases Neff_controls Neff_total HetISq HetPVal",
+      "columns": {"SNP": "rs_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value", "CA": "N_cases", "CO": "N_controls"}
+    },
+    "asthma": {
+      "header": "#CHR POS REF ALT rsid all_meta_AF inv_var_meta_beta inv_var_meta_sebeta inv_var_meta_p inv_var_het_p direction N_case N_ctrl n_dataset n_bbk is_strand_flip is_diff_AF_gnomAD",
+      "columns": {"SNP": "rsid", "CHR": "#CHR", "POS": "POS", "EA": "ALT", "NEA": "REF", "EAF": "all_meta_AF", "BETA": "inv_var_meta_beta", "SE": "inv_var_meta_sebeta", "P": "inv_var_meta_p", "CA": "N_case", "CO": "N_ctrl"}
+    },
+    "bip": {
+      "header": "SNP CHR BP A1 A2 INFO OR SE P ngt Direction HetISqt HetDf HetPVa Nca Nco Neff_half HRC_FRQ_A1",
+      "columns": {"SNP": "SNP", "CHR": "CHR", "POS": "BP", "EA": "A1", "NEA": "A2", "OR": "OR", "SE": "SE", "P": "P", "CA": "Nca", "CO": "Nco"}
+    },
+    "ca_breast": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value variant_id ref_allele n HetPVal",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value", "N": "n"}
+    },
+    "ca_breast.EUR": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value variant_id SNP_Onco info r2_iCOGS",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value"}
+    },
+    "cvd_cad": {
+      "header": "SNP CHR POS EA NEA EAF N BETA SE P",
+      "columns": {"SNP": "SNP", "CHR": "CHR", "POS": "POS", "EA": "EA", "NEA": "NEA", "EAF": "EAF", "BETA": "BETA", "SE": "SE", "P": "P", "N": "N"}
+    },
+    "cvd_cad.XXX": {
+      "header": "p_value chromosome base_pair_location effect_allele other_allele effect_allele_frequency odds_ratio beta standard_error markername freqse minfreq maxfreq direction hetisq hetchisq hetdf hetpval cases effective_cases n",
+      "columns": {"CHR": "chromosome", "POS": "base_pair_location", "LOC": "markername", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "OR": "odds_ratio", "SE": "standard_error", "P": "p_value", "N": "n"}
+    },
+    "cvd_cad.XXX.EUR": {
+      "header": "p_value chromosome base_pair_location effect_allele other_allele effect_allele_frequency odds_ratio beta standard_error markername freqse minfreq maxfreq direction hetisq hetchisq hetdf hetpval cases effective_cases n meta_analysis",
+      "columns": {"CHR": "chromosome", "POS": "base_pair_location", "LOC": "markername", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "OR": "odds_ratio", "SE": "standard_error", "P": "p_value", "N": "n"}
+    },
+    "cd": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value variant_id FreqSE MinFreq MaxFreq Direction HetISq HetChiSq HetDf HetPVal",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value"}
+    },
+    "cd.EUR": {
+      "header": "MarkerName Allele1 Allele2 Effect StdErr P.value Direction HetISq HetChiSq HetDf HetPVal Pval_IBDseq Pval_IIBDGC Pval_GWAS3 Min_single_cohort_pval",
+      "columns": {"LOC": "MarkerName", "EA": "Allele1", "NEA": "Allele2", "BETA": "Effect", "SE": "StdErr", "P": "P.value"}
+    },
+    "cvd_afib": {
+      "header": "SNP CHR POS A1 A2 FREQ1 CASE_FREQ1 CTRL_FREQ1 RSQR EFFECT1 OR STDERR WALDCHISQ PVALUE",
+      "columns": {"SNP": "SNP", "CHR": "CHR", "POS": "POS", "EA": "A1", "NEA": "A2", "EAF": "FREQ1", "BETA": "EFFECT1", "OR": "OR", "SE": "STDERR", "P": "PVALUE", "CASE_AF": "CASE_FREQ1", "CTRL_AF": "CTRL_FREQ1"}
+    },
+    "cvd_afib.EUR": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value rs_id n",
+      "columns": {"SNP": "rs_id", "CHR": "chromosome", "POS": "base_pair_location", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value", "N": "n"}
+    },
+    "eduNcog": {
+      "header": "variant_id chromosome base_pair_location effect_allele other_allele MAF est standard_error Z p_value CP_UKB_only",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "BETA": "est", "SE": "standard_error", "P": "p_value", "Z": "Z", "MAF": "MAF"}
+    },
+    "height": {
+      "header": "SNPID RSID CHR POS EFFECT_ALLELE OTHER_ALLELE EFFECT_ALLELE_FREQ BETA SE P N",
+      "columns": {"SNP": "RSID", "CHR": "CHR", "POS": "POS", "LOC": "SNPID", "EA": "EFFECT_ALLELE", "NEA": "OTHER_ALLELE", "EAF": "EFFECT_ALLELE_FREQ", "BETA": "BETA", "SE": "SE", "P": "P", "N": "N"}
+    },
+    "ldl": {
+      "header": "rsID CHROM POS_b37 REF ALT N N_studies POOLED_ALT_AF EFFECT_SIZE SE pvalue_neg_log10 pvalue pvalue_neg_log10_GC pvalue_GC",
+      "columns": {"SNP": "rsID", "CHR": "CHROM", "POS": "POS_b37", "EA": "ALT", "NEA": "REF", "EAF": "POOLED_ALT_AF", "BETA": "EFFECT_SIZE", "SE": "SE", "P": "pvalue", "N": "N"}
+    },
+    "ldl.ALL": {
+      "header": "rsID CHROM POS_b37 REF ALT N N_studies POOLED_ALT_AF pvalue_neg_log10 pvalue lnBF pvalue_neg_log10_GC pvalue_GC METAL_Effect METAL_StdErr METAL_Pvalue",
+      "columns": {"SNP": "rsID", "CHR": "CHROM", "POS": "POS_b37", "EA": "ALT", "NEA": "REF", "EAF": "POOLED_ALT_AF", "BETA": "METAL_Effect", "SE": "METAL_StdErr", "P": "METAL_Pvalue", "N": "N"}
+    },
+    "mdd": {
+      "header": "#CHROM POS ID EA NEA BETA SE PVAL FCAS FCON IMPINFO NEFF NCAS NCON HETI HETDF HETPVAL",
+      "columns": {"SNP": "ID", "CHR": "#CHROM", "POS": "POS", "EA": "EA", "NEA": "NEA", "BETA": "BETA", "SE": "SE", "P": "PVAL", "CA": "NCAS", "CO": "NCON", "NEFF": "NEFF"}
+    },
+    "poag": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value",
+      "columns": {"CHR": "chromosome", "POS": "base_pair_location", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value"}
+    },
+    "poag.ALL": {
+      "header": "SNP CHR BP A1 A2 FRQ BETA SE P",
+      "columns": {"SNP": "SNP", "CHR": "CHR", "POS": "BP", "EA": "A2", "NEA": "A1", "EAF": "FRQ", "BETA": "BETA", "SE": "SE", "P": "P"}
+    },
+    "poag.EAS": {
+      "header": "chromosome base_pair_location variant_id effect_allele other_allele beta standard_error p_value",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id", "EA": "effect_allele", "NEA": "other_allele", "BETA": "beta", "SE": "standard_error", "P": "p_value"}
+    },
+    "ca_prostate": {
+      "header": "chromosome base_pair_location effect_allele other_allele beta standard_error effect_allele_frequency p_value reference_allele",
+      "columns": {"CHR": "chromosome", "POS": "base_pair_location", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "SE": "standard_error", "P": "p_value", "SOURCE_REF": "reference_allele"}
+    },
+    "ra": {
+      "header": "variant_id chromosome base_pair_location effect_allele other_allele beta standard_error p_value variant_id_hg19 base_pair_location_grch38",
+      "columns": {"SNP": "variant_id", "CHR": "chromosome", "POS": "base_pair_location", "LOC": "variant_id_hg19", "EA": "effect_allele", "NEA": "other_allele", "BETA": "beta", "SE": "standard_error", "P": "p_value", "CHECK38": "base_pair_location_grch38"}
+    },
+    "stroke_i": {
+      "header": "chromosome base_pair_location effect_allele_frequency beta standard_error p_value odds_ratio ci_lower ci_upper effect_allele other_allele",
+      "columns": {"CHR": "chromosome", "POS": "base_pair_location", "EA": "effect_allele", "NEA": "other_allele", "EAF": "effect_allele_frequency", "BETA": "beta", "OR": "odds_ratio", "SE": "standard_error", "P": "p_value"}
+    }
+  }
+}

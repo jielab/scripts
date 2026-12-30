@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+case ${1:-} in
+    run) shift; exec bash "$root/le8.sh" paper "$@" ;;
+    ""|-h|--help) echo "Usage: ./le8.paper.sh run [--traits CSV] [--submit auto|hpc|local] [--tables-only]"
+        echo "Read main/Y. Write paper/ (flat). No refitting or pQTL dependency." ;;
+    *) echo "Specify run or -h." >&2; exit 2 ;;
+esac

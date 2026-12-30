@@ -1,0 +1,10 @@
+# Minimal Python environment for the ehj-figures command. See README for tested versions.
+numpy>=1.26
+pandas>=2.2,<3
+openpyxl>=3.1
+matplotlib>=3.8,<3.11
+scipy>=1.11
+pillow>=10
+lxml>=4.9
+# Only for rendering the graphical abstract to PDF and PNG. Also needs LibreOffice Impress.
+PyMuPDF>=1.24
