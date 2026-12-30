@@ -6,6 +6,7 @@ export PYTHONDONTWRITEBYTECODE=1
 if (( $# == 0 )) || [[ $1 == -h || $1 == --help ]]; then
   cat <<'HELP'
 YGB | Fusco et al., Nature Genetics (2026) | Fig2–6 and source workbooks
+  ./1.pQTL.sh plot                             Refresh figures from workbooks, no RDS
   ./1.pQTL.sh r2 --primary cojo                R2 from local protein PGS only
   ./1.pQTL.sh r2 --primary cojo --protein ABO  Subset_R2.xlsx for one protein
   ./1.pQTL.sh run --primary cojo               R2 and Fig2–6, LSF queue 38, 24 cores
@@ -21,14 +22,14 @@ An endpoint CSx score cannot substitute for a protein pPGS. See README.md.
 HELP
   exit
 fi
-[[ $1 == run || $1 == r2 || $1 == check ]] || { echo "Specify r2, run, check or -h" >&2; exit 2; }
+[[ $1 == run || $1 == r2 || $1 == plot || $1 == check ]] || { echo "Specify plot, r2, run, check or -h" >&2; exit 2; }
 args=("$@")
 export submit=auto
 while (( $# )); do
   case "$1" in
     --submit) export submit="${2:?}"; shift ;;
     --submit=*) export submit="${1#*=}" ;;
-    --plan-only|-h|--help|check) export WORKFLOW_NEEDS_R=0 PYTHON_BIN="$(command -v python3)" ;;
+    --plan-only|-h|--help|check|plot) export WORKFLOW_NEEDS_R=0 PYTHON_BIN="$(command -v python3)" ;;
   esac
   shift
 done

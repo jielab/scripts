@@ -39,7 +39,7 @@ def main(b):
     assert ad_hits(f,{1:'rs1',2:'rs2'})==({1},{1,2})
     a=np.arange(12);z=fit(a*2+np.sin(a),a,np.ones((len(a),1)),False)
     assert abs(z[0]-np.polyfit(a,a*2+np.sin(a),1)[0])<1e-9
-    cmd=[str(root/'1.pQTL.sh'),'run','--data',str(D),'--inputs',str(D),'--analysis-root',str(b/'out'),
+    cmd=[str(root/'1.pQTL.sh'),'run','--primary','OmicsPred','--data',str(D),'--inputs',str(D),'--analysis-root',str(b/'out'),
           '--engine','python','--min-measured','4','--cores','1','--impute','median','--B','5','--submit','local']
     env=dict(os.environ,DIR_GWAS=str(b/'gwas'),DIR_PGS=str(b/'unused'))
     subprocess.run(cmd,check=True,env=env)

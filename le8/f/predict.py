@@ -169,6 +169,7 @@ def designs(u, weights, adjusted=False):
     base = joined(c,g)
     if adjusted:
         yield "covariates", c
+        yield "minus_pgs", joined(c,u["minus_pgs"])
     yield "equal", joined(c,avg)
     yield "pgs", base
     yield "equal_pgs", joined(base,avg)
@@ -207,7 +208,7 @@ def designs(u, weights, adjusted=False):
 
 
 DEPTH={"boost_additive":1,"boost_pairs":2,"boost_deep":5,"boost_raw":4}
-EXCLUDE={"covariates","equal","pgs","equal_pgs","flex_total","raw_linear",
+EXCLUDE={"minus_pgs","covariates","equal","pgs","equal_pgs","flex_total","raw_linear",
          "alcohol_sensitivity","boost_raw","soft_zero"}
 
 
@@ -246,6 +247,8 @@ def locked(d,u,pgs,opt,out,continuous=False):
     y=d.target.to_numpy(float) if continuous else d.case.to_numpy(float)
     w=np.ones(len(y)) if continuous else d.w.to_numpy(float)
     fit,tune,cal,test=[d.role.eq(r).to_numpy() for r in ("fit","tune","calibrate","test")]
+    import six
+    u["minus_pgs"]=six.project(u,fit,out)
     board=[]; winners={}; pred={}; weight_rows=[]; selected={}
     for scope in ("core","adjusted"):
         adj=scope=="adjusted"
@@ -307,6 +310,8 @@ def locked(d,u,pgs,opt,out,continuous=False):
         pairs += [(pre+a,pre+b) for a,b in contrasts(winners[scope],pp)]
     main=winners["core"]; adj="adj_"+winners["adjusted"]
     pairs += [(adj,main),("adj_equal_pgs","equal_pgs")]
+    keys=six.design(main,adj)
+    pairs=list(dict.fromkeys(pairs+six.comparisons(keys)))
     if continuous:
         from metrics import continuous_compare
         scores=continuous_compare(d[test],together,pairs,opt.bootstrap,opt.seed,out)
@@ -321,6 +326,7 @@ def locked(d,u,pgs,opt,out,continuous=False):
                       delta_vs_flexible_total=scores[main]-scores["flex_total"],
                       adjusted_AUC=scores[adj],adjusted_delta_AUC=scores[adj]-scores["adj_equal_pgs"])
         validation_strata(d,u,together,[main,"equal_pgs",adj,"adj_equal_pgs"],out)
+    six.exports(out,keys,d[test],scores,together,continuous)
     pd.DataFrame([report]).to_csv(out/"primary.csv",index=False)
     return main,together,adj
 

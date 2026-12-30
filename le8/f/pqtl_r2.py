@@ -104,6 +104,8 @@ def export(o,out,q,inventory,audit,notes,source):
     for key in ('OmicsPred','OOF'):
         if key in mat and 'COJO' in mat:mat['COJO_minus_'+key]=mat.COJO-mat[key]
     ref=o.inputs/'published_R2.tsv'
+    if not ref.exists():
+        from replication import REF as ref
     if ref.is_file():
         v=pd.read_csv(ref,sep='\t',usecols=['protein','R2'])
         v.protein=v.protein.str.upper()

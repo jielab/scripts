@@ -11,6 +11,10 @@ LE8 | Same score, different profiles | YGB GRCh38
 
   --traits CSV, --Y CSV            Default (one matching PGS per trait)
     ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,dementia,edu,gout,height,mdd,poag,ra,stroke_i,t2dm,uc
+  --protein-source cojo|OmicsPred|OOF|FinnGen|off   Paired explanations [cojo]
+  --cojo-root DIR                  Protein PGS root [DIR_GWAS/prot/common]
+  --protein-scores FILE            External pPGS wide TSV[.gz] with eid + protein columns
+  --pathways GMT[.gz]              Offline human Reactome GMT included
   --dir-pgs DIR                    GWAS common root [DIR_GWAS/main/common]
   --pgs-format csx|top|cojo        Read Y/pgs/METHOD/Y.METHOD.pgs[.gz] [csx]
   --pgs-provenance SOURCE          unknown|external|out_of_fold|in_sample [unknown]

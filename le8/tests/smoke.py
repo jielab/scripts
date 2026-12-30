@@ -106,6 +106,10 @@ def main(base,full=False):
     assert audit.status.isin(["ok","ok_without_YSP"]).all(), audit
     for y,k in expected:
         assert (out/"main"/y/k/"group_paths.csv").is_file()
+    assert len(pd.read_csv(out/'paper/six_models.csv'))==6*len(subset.split(','))
+    assert len(pd.read_csv(out/'paper/interaction_screen.csv'))==176*len(expected)//2
+    assert pd.read_csv(out/'paper/module_ablations.csv').p.min()<.05
+    assert not list(out.rglob("*.lock"))
     print("PASS",len(audit),"disease/assay combinations, without an AUC restriction")
     assert Path(pd.read_csv(a/"pgs_inputs.csv").iloc[0].path)==base/"gwas/main/common/cvd_cad/pgs/csx/cvd_cad.csx.pgs.gz"
     assert pd.read_csv(a/"pgs_audit.csv").iloc[0].sd>.5

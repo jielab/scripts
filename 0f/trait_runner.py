@@ -144,12 +144,47 @@ def receipt(o, project, unit):
 
 
 @contextmanager
+def publication_lock(root, project, unit):
+    """Protect a worker process. LE8 uses one range-lock file outside its results."""
+    root = Path(root).resolve()
+    old = root / ("." + unit + ".lock")
+    if project != "le8":
+        with old.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        return
+
+    # All compute nodes must see this same parent on a shared filesystem.
+    # A byte-range lock beyond EOF needs no data and expires on process exit.
+    # Do not delete the inode, even after the last currently visible job ends.
+    folder = root.parent / ".locks"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    key = (str(root) + "\0" + unit).encode("utf-8")
+    slot = int.from_bytes(hashlib.sha256(key).digest()[:7], "big")
+    if unit == "1.pQTL":
+        old = root / unit / ".lock"
+    with (folder / "le8").open("a+b") as handle:
+        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, slot, os.SEEK_SET)
+        # Cooperate with an already-running pre-upgrade worker if its lock exists.
+        try:
+            legacy = old.open("r+b")
+        except FileNotFoundError:
+            legacy = None
+        try:
+            if legacy is not None:
+                fcntl.flock(legacy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            if legacy is not None:
+                legacy.close()
+
+
+@contextmanager
 def publish(o, project, relative, unit):
     root = o.analysis_root
     final = root / relative
     final.parent.mkdir(parents=True, exist_ok=True)
-    with (root / ("." + unit + ".lock")).open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with publication_lock(root, project, unit):
         if final.exists():
             marker = final / "run.json"
             if not marker.is_file() or json.loads(marker.read_text()).get("project") != project:

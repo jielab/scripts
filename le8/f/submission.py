@@ -40,6 +40,7 @@ def create(src,out):
         'axes.spines.right':False,'axes.spines.left':False,'pdf.fonttype':42,'svg.fonttype':'none','axes.linewidth':.7})
     def read(name):
         f=src/(name+'.csv')
+        if not f.exists() and (src/(name+'.csv.gz')).exists():f=src/(name+'.csv.gz')
         if not f.exists():return pd.DataFrame()
         try:return pd.read_csv(f)
         except pd.errors.EmptyDataError:return pd.DataFrame()
@@ -81,7 +82,7 @@ def create(src,out):
             b.scatter(r.delta_AUC,y+h,c=c,s=16,zorder=3)
         b.set_xlabel('Paired AUC difference (95% CI)');title(b,'b   Gain over the mean with the same PGS')
         key(b,[(teal,'Core'),(orange,'With covariates')])
-        save(fig,'Fig1','Disease discrimination',{'Overview':overview,'Test':table,'Contrasts':adj,'Partitions':read('partitions')})
+        save(fig,'Fig1_baseline' if len(read('six_models')) else 'Fig1','Disease discrimination',{'Overview':overview,'Test':table,'Contrasts':adj,'Partitions':read('partitions')})
     within=frame(read('within_score_auc'));comp=frame(read('within_score_composition'))
     if cv and len(within) and 'RD' in comp:
         fig,axs=plt.subplots(2,2,figsize=(8.8,6.35),height_ratios=[1.3,1],layout='constrained')
@@ -172,7 +173,11 @@ def create(src,out):
             ax.set_yticks(y,ids if not j else []);grid(ax)
             title(ax,['a   Protein modules','b   Metabolic modules'][j]);ax.set_xlabel('Mean difference in R² (95% CI)')
         save(fig,'Figs2','Recovery across disease cohorts',{'Paired':rec,'Modules':proxy,'Coverage':read('omics_status')})
-    workbook(out/'Tables.xlsx',{'Overview':overview,'Eligibility':read('cohort'),'Definitions':read('endpoint_source'),
+    import displays
+    extensions=displays.add(read,save,order,[DISEASES.get(k,k) for k in order],out)
+    art.sort(key=lambda item:item[0])
+    workbook(out/'Tables.xlsx',{'Overview':overview,'Six_models':read('six_models'),'Six_deltas':read('six_contrasts'),
+        'Screens':read('interaction_screen'),'Validation':read('pathway_validation'),'Eligibility':read('cohort'),'Definitions':read('endpoint_source'),
             'Partitions':read('partitions'),'Assay_design':design,'Coverage':read('omics_status'),'Performance':table,
             'Comparisons':read('risk_contrasts'),'Weights':read('weights'),'Continuous':read('continuous_test'),
             'Within_AUC':read('within_score_auc'),'Within_risk':read('within_score_composition'),'Interaction_blocks':read('interaction_joint'),
@@ -190,9 +195,12 @@ def create(src,out):
         lines+=['','## Continuous traits · held-out R²','']
         for r in overview.dropna(subset=['test_R2']).itertuples():
             lines.append(f"- {r.Y} ({int(r.n):,})  {r.equal_pgs_R2:.4f} → {r.test_R2:.4f}.")
+    lines+=['',*extensions]
     (out/'Results.md').write_text('\n'.join(lines)+'\n')
     (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>LE8 | YGB</title><style>body{font:16px system-ui;color:#14384f;max-width:980px;margin:32px auto}img{width:98%}a{color:#087e73}td,th{padding:6px}</style><h1>LE8 and polygenic risk</h1>'+
         ''.join('<p>'+escape(t)+'</p>' for t in warnings)+'<p><a href="Tables.xlsx">Tables.xlsx</a></p>'+
+        ('<p><a href="Explainers.xlsx">Explainers.xlsx</a></p>' if (out/'Explainers.xlsx').is_file() else '')+
+        ''.join('<p>'+escape(t)+'</p>' for t in extensions if not t.startswith('##'))+
         overview[[c for c in ['Y','n','winner','equal_pgs_AUC','test_AUC','adjusted_AUC','test_R2'] if c in overview]].to_html(index=False,float_format=lambda a:f'{a:.4f}',na_rep='–',border=0)+
         ''.join(f'<h2>{name}</h2><a href="{k}.pdf">PDF</a> · <a href="{k}.out.xlsx">Source data</a><img src="{k}.svg">' for k,name in art))
 if __name__=='__main__':

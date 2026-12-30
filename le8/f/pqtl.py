@@ -1,15 +1,16 @@
 """YGB adaptation of Fusco et al. Nat Genet 2026. No network access or participant-level publication."""
 from pathlib import Path
-import argparse,os,sys,subprocess,json,tempfile,shlex,shutil,fcntl,datetime
+import argparse,os,sys,subprocess,json,tempfile,shlex,shutil,datetime
 from main import DEFAULT_TRAITS,csv,WORK,DATA
 from score_paths import gwas_root, score_file
+from trait_runner import publication_lock
 from importlib.metadata import version,PackageNotFoundError
 HERE=Path(__file__).resolve().parent
 CONT=['edu','height']
 
 def options():
     p=argparse.ArgumentParser(prog="1.pQTL.sh",allow_abbrev=False)
-    p.add_argument('cmd',choices=['run','r2','check'])
+    p.add_argument('cmd',choices=['run','r2','check','plot'])
     p.add_argument('--traits','--Y',type=csv,default=DEFAULT_TRAITS)
     gw=gwas_root(DATA)
     gen=Path(os.environ.get('DIR_GEN',DATA/'gen'))
@@ -17,7 +18,8 @@ def options():
                     ('inputs',gw/'prot/pQTL'),('pfile',gen/'ygb/38/imp'),
                     ('analysis-root',Path(os.environ.get('DIR_ANALYSIS',WORK/'analysis'))/'le8')]:
         p.add_argument('--'+key,type=Path,default=Path(val))
-    p.add_argument('--cojo-root',type=Path,default=gw/'prot/common')
+    p.add_argument('--score-qc',type=Path,default=Path(os.environ.get('DIR_ANALYSIS',WORK/'analysis'))/'gen/pgs/cojo')
+    p.add_argument('--cojo-root' ,type=Path,default=gw/'prot/common')
     p.add_argument('--primary',choices=['auto','OmicsPred','cojo','OOF'],default='cojo')
     p.add_argument('--proteins','--protein',type=csv,help='Limit r2 to a comma-separated set of protein names')
     p.add_argument('--min-pairs',type=int,default=20)
@@ -52,7 +54,7 @@ def options():
     o.hpc=(os.environ.get('submit')=='hpc' if o.submit=='auto' else o.submit=='hpc')
     if o.plan_only:
         print(json.dumps(vars(o),default=str,indent=2));sys.exit()
-    if o.hpc and o.cmd in ('run','r2') and not o._worker:
+    if o.hpc and o.cmd in ('run','r2','plot') and not o._worker:
         logs=o.out;logs.mkdir(exist_ok=True,parents=True)
         subprocess.run(['bsub','-q',o.queue,'-n',str(o.cores),'-R','span[hosts=1]','-J','le8.pQTL.'+o.cmd,
             '-o',str(logs/'pQTL.%J.out'),'-e',str(logs/'pQTL.%J.err'),
@@ -337,6 +339,8 @@ def run(o,tmp,out):
     import pqtl_r2 as rc
     measured=x.loc[d.index]
     cojo,inventory=rc.cojo(o.cojo_root,measured,o.cores,o.proteins)
+    import replication
+    inventory=replication.coverage(o,inventory)
     if cojo is not None:
         scores['COJO']=cojo
         notes.append('COJO was computed from YGB protein GWAS. Discovery overlap is possible. R² is apparent.')
@@ -366,6 +370,11 @@ def run(o,tmp,out):
     sheets={}
     if len(qc):
         sheets=rc.export(o,out,qc,inventory,audit,notes,main)
+        matched=replication.same_ids(scores,measured,disjoint)
+        if len(matched):
+            matched.to_csv(out/(('Subset_' if o.proteins else '')+'R2.shared.tsv'),sep='\t',index=False)
+            sheets['Matched_IDs']=matched
+            report.workbook(out/(('Subset_' if o.proteins else '')+'R2.xlsx'),sheets)
         if not qc.R2.notna().any():
             report.workbook(o.out/'R2_failed.xlsx',sheets)
             raise ValueError('No protein score is estimable. Check R2_failed.xlsx, #IID and protein names.')
@@ -375,8 +384,8 @@ def run(o,tmp,out):
     if o.cmd=='r2':
         if not sheets:raise ValueError('No matched protein scores. Check --cojo-root and --inputs.')
         return True
-    # Preserve R² even if a subsequent outcome or covariate is unavailable.
-    if sheets:
+    # Avoid mixing R2 from a new panel with a previously completed run.
+    if sheets and not (o.out/'run.json').is_file():
         for f in out.glob('R2.*'):
             shutil.copyfile(f,tmp/'publishing')
             (tmp/'publishing').replace(o.out/f.name)
@@ -499,6 +508,12 @@ def run(o,tmp,out):
         report.plot(num,tables,out,status)
         report.workbook(out/f'Fig{num}.xlsx',{'Readme':meta,**tables,'Cohorts':counts,'Protein_QC':qc,'Weight_QC':audit})
         all_sheets.update({f'Fig{num}_{k}':v for k,v in tables.items()})
+    highlights=replication.make(out,qc,books[2]['All_pairs'],main,status,books[3]['Examples'])
+    report.workbook(out/'Replication.xlsx',highlights)
+    all_sheets.update({'Repl_'+k:v for k,v in highlights.items()})
+    if 'Local_cases' in highlights:
+        report.workbook(out/'Fig3.xlsx',{'Readme':meta,**books[3],'Local_cases':highlights['Local_cases'],
+                         'Rules':highlights['Rules'],'Cohorts':counts,'Protein_QC':qc,'Weight_QC':audit})
     report.workbook(out/'Fig2-6.xlsx',all_sheets)
     links.to_csv(out/'PGS_protein.tsv.gz',sep='\t',index=False)
     (out/'run.json').write_text(json.dumps(manifest,indent=2,default=str))
@@ -508,10 +523,14 @@ def execute(o):
     load_modules()
     if o.cmd=='check':return check(o)
     o.out.mkdir(parents=True,exist_ok=True)
-    with (o.out/'.lock').open('a') as h:
-        fcntl.flock(h,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with publication_lock(o.analysis_root,'le8','1.pQTL'):
         with tempfile.TemporaryDirectory(dir=o.out,prefix='.work-') as t:
             tmp=Path(t);out=tmp/'release';out.mkdir()
+            if o.cmd=='plot':
+                import replication
+                replication.refresh(o.out,out)
+                for f in out.iterdir():f.replace(o.out/f.name)
+                return
             ok=run(o,tmp,out)
             dest=o.out;prefix=''
             if not ok and (o.strict or ((dest/'run.json').is_file() and json.loads((dest/'run.json').read_text()).get('status','').endswith('covered_adaptation'))):

@@ -1,16 +1,15 @@
 """Publish one flat, locked paper directory. Do not absorb unrelated files."""
 from contextlib import contextmanager
 from pathlib import Path
-import datetime,fcntl,json,os,shutil,tempfile
-from trait_runner import receipt
+import datetime,json,os,shutil,tempfile
+from trait_runner import receipt, publication_lock
 
 @contextmanager
 def release(o):
     root=o.analysis_root
     root.mkdir(exist_ok=True,parents=True)
     dst=root/'paper'
-    with (root/'.paper.lock').open('a') as lock,tempfile.TemporaryDirectory(dir=root,prefix='.paper-') as stage:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with publication_lock(root,'le8','paper'), tempfile.TemporaryDirectory(dir=root,prefix='.paper-') as stage:
         new=Path(stage)/'new';new.mkdir()
         yield new
         record=receipt(o,'le8','paper')

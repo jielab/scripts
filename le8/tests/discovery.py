@@ -1,0 +1,70 @@
+"""Synthetic positive controls and held-out leakage checks. No YGB inputs."""
+import numpy as np,pandas as pd
+import sys,os,tempfile
+from pathlib import Path
+from scipy.special import expit
+from smoke import write_data,call,root
+import interaction,six
+from predict import derive,SCORES
+
+def test(folder):
+    rng=np.random.default_rng(455)
+    n=22000
+    x=rng.uniform(0,1,size=(n,8))
+    z=rng.normal(size=n)
+    z=z+.3*(x[:,4]-.5)
+    d=pd.DataFrame(dict(group=np.arange(n)//2,w=1.,role=np.where(np.arange(n)<n*.6,'fit','test'),
+                         age=rng.normal(size=n),sex=rng.integers(0,2,n)))
+    d['test.pgs']=z
+    names=[k+'.pts' for k in SCORES];d[names]=100*(1-x)
+    d['case']=rng.binomial(1,expit(-1.+1.3*z*(x[:,2]-.5)*(x[:,4]-.5)*12))
+    u=derive(d,['age','sex'],names,['test.pgs'],'test')
+    interaction.run(d,u,folder)
+    b=pd.read_csv(folder/'interaction_screen.csv')
+    v=b[(b.term=='smoke*bmi*G')&(b.scale=='logit')].iloc[0]
+    assert v.replicated and v.beta>0 and v.fit_beta>0,v
+    assert len(b)==176
+    fit=d.role.eq('fit').values
+    val=six.project(u,fit,folder)
+    assert pd.read_csv(folder/'mean_projection.csv').residual_score_moment.abs().max()<1e-9
+    u['own'][~fit]*=10
+    assert np.allclose(val[fit],six.project(u,fit,folder)[fit])
+    print('PASS directional three-way interaction and training projection')
+    write_data(folder,n=4500)
+    D=folder/'data'
+    prot=pd.read_csv(D/'prot.raw.tsv',sep='\t')
+    features=['LAMP3','CXCL17','WFDC2']+['T'+str(j) for j in range(33)]
+    prot.columns=['eid']+features
+    smoke=1-pd.read_csv(D/'all.tsv',sep='\t')['smoke.pts']/100
+    for k in features[:6]:prot[k]=smoke*4+rng.normal(size=len(prot))
+    prot.to_csv(D/'prot.raw.tsv',sep='\t',index=False)
+    q=folder/'gwas/prot/common'
+    for k in features:
+        f=q/k/'pgs/cojo';f.mkdir(parents=True)
+        pd.DataFrame({'#IID':prot.eid,k+'.ALLELE_CT':28,k+'.SCORE_SUM':prot[k]+rng.normal(size=len(prot))}).to_csv(
+        f/(k+'.cojo.pgs.gz'),sep='\t',index=False)
+    gmt=folder/'test.gmt'
+    gmt.write_text('Synthetic set\tTEST\t'+'\t'.join(features[:6])+'\n')
+    dest=folder/'analysis'
+    opt=['--submit','local','--traits','cvd_cad','--analysis-root',dest,'--cores',1]
+    call('run',*opt,'--data',D,'--dir-pgs',folder/'gwas/main/common','--cojo-root',q,
+         '--iterations',6,'--trees',4,'--bootstrap',22,'--pathways',gmt)
+    call('paper',*opt)
+    out=dest/'paper';a=pd.read_csv(out/'protein_adjustment.csv')
+    assert a.status.eq('ok').all() and set(features[:3])<=set(a.feature)
+    assert a.fit_R2.gt(.1).all()
+    assert len(pd.read_csv(out/'six_models.csv'))==6
+    assert len(pd.read_csv(out/'six_contrasts.csv'))==10
+    assert len(pd.read_csv(out/'pathway_validation.csv'))>0
+    assert pd.read_csv(out/'module_ablations.csv').p.min()<.05
+    assert (out/'Fig5.pdf').is_file() and (out/'Fig6.pdf').is_file()
+    assert not list(dest.rglob('*.lock'))
+    print('PASS real cojo reader, held-out protein adjustment, pathway tests and exports')
+
+if __name__=='__main__':
+    if len(sys.argv)>1:
+        dest=Path(sys.argv[1]).resolve();dest.mkdir(exist_ok=True)
+        test(dest)
+    else:
+        with tempfile.TemporaryDirectory() as d:test(Path(d))
+

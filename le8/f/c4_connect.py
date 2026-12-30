@@ -313,6 +313,7 @@ def explain(layer, d, u, primary, opts, out, tmp, bridge):
     if min(h1.sum(), h2.sum(), evals.sum()) < 100:
         return "insufficient_platform_participants"
     x, keep, prep = preprocess(raw, discovery)
+    measured=np.isfinite(raw[:,keep]) if layer=="prot" else None
     del raw
     if x.shape[1] < opts.modules:
         return "insufficient_features"
@@ -467,6 +468,10 @@ def explain(layer, d, u, primary, opts, out, tmp, bridge):
     # Only aggregate summaries are written. Participant-level modules never leave memory.
     chosen=np.array([i for i,k in enumerate(names_mod) if k.rsplit("_",1)[0] in ("YS","NS","YSP")],int)
     bridge[layer]=(held,np.asarray(names_mod)[chosen],target[:,chosen],gen[:,chosen])
+    import deep
+    expected=None if primary is None else pd.Series(primary,index=np.flatnonzero(d.role.eq("test").to_numpy())).loc[held].to_numpy()
+    deep.molecular_check(layer,sub,rows,u,x,names,measured,discovery,evals,labels,p,
+        pd.DataFrame(allmembers),modules,names_mod,expected,opts,out)
     if primary is None:
         return "recovery_only_sparse_risk_endpoint"
     expected=pd.Series(primary,index=np.flatnonzero(d.role.eq("test").to_numpy())).loc[held].to_numpy()

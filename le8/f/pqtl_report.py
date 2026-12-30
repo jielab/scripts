@@ -103,6 +103,24 @@ def plot(n,t,out,status):
     titles={2:['Protein–disease associations','Effect changes and protein PGS'],3:['CKD and CCL15','Alzheimer disease and MAN2B2'],
             4:['Exposome scan','CCL15 and exposures','Smoking, CCL15 and CKD'],5:['Multi-protein discrimination','Feature overlap'],
             6:['FinnGen-weighted panel','Effect changes and protein PGS']}
+    if n==2 and len(t['Plotted']):
+        v=t['Plotted']
+        titles[2]=[f"{(abs(v.z_adjusted)>abs(v.z_raw)).sum()}/{len(v)} stronger after adjustment",
+                   f"Median theoretical N saved {(1-v.R_raw_over_adjusted_sq).median():.1%}"]
+    if n==4 and t['CCL15'].empty and len(t['Plotted']):
+        v=t['Plotted'].copy()
+        v['gain']=abs(v.z_adjusted)>abs(v.z_raw)
+        v['delta']=abs(v.z_adjusted)-abs(v.z_raw)
+        for a in ax[1:]:a.clear();a.set_axis_on()
+        m=v.groupby('endpoint').gain.agg(['size','sum']).nlargest(10,'size').iloc[::-1]
+        ax[1].barh(m.index,m['size'],color=muted,label='All significant')
+        ax[1].barh(m.index,m['sum'],color=teal,label='Stronger')
+        ax[1].set_xlabel('Number of protein associations')
+        ax[1].legend(loc='upper center',bbox_to_anchor=(.5,-.13),frameon=False,ncol=2)
+        m=v.nlargest(9,'delta').iloc[::-1]
+        ax[2].barh(m.protein+' / '+m.endpoint,m.delta,color=blue)
+        ax[2].set_xlabel('Change in absolute z')
+        titles[4]=['Exposure scan','Most associated exposures','Largest observed gains']
     for j,(a,k) in enumerate(zip(ax,titles[n])):a.set_title(chr(97+j)+'   '+k,loc='left',fontweight='bold',fontsize=11,pad=14)
     fig.suptitle(f'YGB     /     Fig. {n}     /     '+status.replace('_',' '),x=.01,ha='left',fontsize=10,color=teal)
     for ext in ['pdf','svg','png']:fig.savefig(out/f'Fig{n}.{ext}',dpi=210)

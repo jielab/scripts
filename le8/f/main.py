@@ -21,6 +21,10 @@ def options():
     p.add_argument("--death",choices=["competing","censor"],default="competing")
     p.add_argument("--lag",type=float,default=0.)
     p.add_argument("--check-only",action="store_true")
+    p.add_argument("--cojo-root",type=Path,default=gwas_root(DATA)/"prot/common")
+    p.add_argument("--protein-scores",type=Path,help="Alternative external wide pPGS TSV[.gz], eid and one column per protein")
+    p.add_argument("--protein-source",choices=("cojo","OmicsPred","OOF","FinnGen","off"),default="cojo")
+    p.add_argument("--pathways",type=Path,default=ROOT/"ref/ReactomePathways.gmt.gz")
     p.add_argument(
         "--data",
         type=Path,
@@ -68,6 +72,14 @@ def options():
     ]:
         p.add_argument("--" + key, type=int, default=n, help=desc)
     o = p.parse_args()
+    o.cojo_root=o.cojo_root.resolve()
+    o.pathways=o.pathways.resolve()
+    if o.protein_scores:o.protein_scores=o.protein_scores.resolve()
+    if o.command=='run' and not o.plan_only and not o.check_only and o.explain!="off" and 'prot' in o.biom:
+        if o.protein_source in ("OmicsPred","OOF","FinnGen"):
+            if not o.protein_scores or not o.protein_scores.is_file():p.error("External source requires --protein-scores FILE")
+        elif o.protein_scores:p.error("Specify --protein-source OmicsPred|OOF|FinnGen with a wide file")
+        if not o.pathways.is_file():p.error("Missing pathway GMT")
     # Old CLI invocations should receive the same unconditional behavior.
     if o.explain == "auto":
         o.explain = "always"
@@ -141,6 +153,9 @@ def analyze(o, y, out, tmp):
         health_genetics_grid(d,u,pred,winner,out)
         restricted_auc(d,u,pred,winner,out,o.bootstrap,o.seed)
         additive(d,u,out)
+        import interaction
+        interaction.run(d,u,out)
+        interaction.risk_check(d,u,pred["adj_additive"],out)
         counts=d.groupby("role")[["case","control"]].sum()
         if (
             counts.loc["test", "case"] >= max(60, u["principal"].shape[1])
@@ -242,6 +257,7 @@ def aggregate(o, out):
             raise ValueError(f"Re-run {y} with explicit per-trait PGS files before aggregation")
         if r["options"].get("assay_policy") != o.assay_policy:
             raise ValueError(f"{y} uses an earlier analysis policy. Re-run selected traits with this version.")
+        keys += [k for k in ("pathways","cojo_root","protein_scores","protein_source") if k in r["options"]]
         signature = [r["code_sha256"],r["packages"]] + [r["options"][k] for k in keys]
         if sources and signature != previous:
             raise ValueError("Heterogeneous runs. Aggregate compatible traits separately")
@@ -267,6 +283,13 @@ def aggregate(o, out):
             files.setdefault(f.name, []).append(df)
     for f, a in files.items():
         b = pd.concat(a, ignore_index=True)
+        if f=="pillar_pathways.csv":
+            from pathway import padded
+            n=int(pd.concat(files["pillar_tests.csv"]).total.astype(int).sum())
+            b["global_q"]=padded(b.p,n)
+        if f=="interaction_screen.csv":
+            from interaction import combine
+            b=combine(b)
         if f=="interaction_joint.csv":
             # Prespecified block across three CVD endpoints. Missing tests count as p=1.
             import numpy as np
@@ -287,7 +310,7 @@ def aggregate(o, out):
 
             b["q_all_outcomes_test"] = bh(pd.to_numeric(b.p_test, errors="coerce"))
             b["replicated_global"]=(b.q_all_outcomes_test<.05)&(pd.to_numeric(b.q_fit,errors="coerce")<.05)&b.same_direction.eq("True")
-        if f in ("interaction_absolute.csv","interaction_joint.csv","interaction_adjusted.csv",
+        if f in ("protein_alignment.csv","pathway_validation.csv","interaction_excess.csv","YS_pathway.csv","module_ablations.csv","marker_residual.csv","protein_adjustment.csv","interaction_absolute.csv","interaction_joint.csv","interaction_adjusted.csv",
                  "module_risk_residual.csv","group_paths.csv","paired_recovery.csv","matched_profiles.csv",
                  "profile_modules.csv","within_score_composition.csv","cross_platform.csv") and "p" in b:
             from metrics import bh
@@ -295,6 +318,17 @@ def aggregate(o, out):
             ix=b.partition.eq("validation") if "partition" in b else b.index==b.index
             b.loc[ix,"q_across_requested"]=bh(pd.to_numeric(b.loc[ix,"p"],errors="coerce"))
         b[["Y"] + [k for k in b if k != "Y"]].to_csv(out / f, index=False)
+    if (out/"pillar_edges.csv").exists() and (out/"module_members.csv").exists():
+        import linkage
+        qdir=o.analysis_root/'1.pQTL'
+        target=linkage.crosswalk(pd.read_csv(out/'pillar_edges.csv'),pd.read_csv(out/'module_members.csv'),qdir)
+        if len(target):
+            target.to_csv(out/'protein_crosswalk.csv.gz',index=False)
+            aux=[qdir/k for k in ('R2.tsv.gz','PGS_protein.tsv.gz','R2.json','run.json')]
+            (out/'crosswalk_inputs.json').write_text(json.dumps({str(k):[k.stat().st_size,k.stat().st_mtime_ns] for k in aux if k.is_file()},indent=2))
+    if (out/"YS_pathway.csv").exists():
+        from pathway import concordance
+        concordance(pd.read_csv(out/"YS_pathway.csv")).to_csv(out/"pathway_agreement.csv",index=False)
     overview = pd.concat(files["status.csv"], ignore_index=True)
     if "primary.csv" in files:
         overview = overview.merge(
@@ -335,6 +369,7 @@ if __name__ == "__main__":
         for layer in o.biom:
             f=find_file(o.data,layer+".raw") or find_file(o.data,layer)
             if f: paths.append(f)
+        paths += [o.pathways]+([o.protein_scores] if o.protein_scores else [])
         o.shared_inputs={str(p):[p.stat().st_size,p.stat().st_mtime_ns] for p in paths if p.is_file()}
     for unit in units:
         if o.command == "paper":
