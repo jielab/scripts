@@ -2,10 +2,20 @@
 import numpy as np,pandas as pd
 import sys,os,tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from scipy.special import expit
 from smoke import write_data,call,root
 import interaction,six
 from predict import derive,SCORES
+
+def components(base,d,g):
+    for j,k in enumerate(SCORES):
+        where=base/k/'pgs/csx'
+        where.mkdir(parents=True,exist_ok=True)
+        suffix='.csx.pgs.gz' if j%2 else '.csx.pgs'
+        pd.DataFrame({'#IID':d.eid,k+'.ALLELE_CT':100,k+'.SCORE_SUM':g[:,j]}).sample(
+            frac=1,random_state=22).to_csv(where/(k+suffix),sep='\t',index=False)
+
 
 def test(folder):
     rng=np.random.default_rng(455)
@@ -25,13 +35,42 @@ def test(folder):
     assert v.replicated and v.beta>0 and v.fit_beta>0,v
     assert len(b)==176
     fit=d.role.eq('fit').values
-    val=six.project(u,fit,folder)
-    assert pd.read_csv(folder/'mean_projection.csv').residual_score_moment.abs().max()<1e-9
-    u['own'][~fit]*=10
-    assert np.allclose(val[fit],six.project(u,fit,folder)[fit])
-    print('PASS directional three-way interaction and training projection')
+    d['eid']=['A%07d'%j for j in range(n)]
+    opt=SimpleNamespace(pgs_dir=folder/'mock',pgs_format='csx',component_pgs=None)
+    g=x+rng.normal(size=x.shape)*.15+np.arange(8)
+    components(opt.pgs_dir,d,g)
+    opt.m4_inputs=six.inputs(opt,{'test'})
+    val=six.project(d,fit,folder,opt)
+    audit=pd.read_csv(folder/'mean_projection.csv')
+    assert audit.residual_score_moment.abs().max()<1e-9 and list(audit.component)==list(audit.pgs)==SCORES
+    ref=np.zeros(n)
+    for j in range(8):
+        slope=np.polyfit(g[fit,j],x[fit,j],1)[0]
+        ref+=(x[:,j]-slope*(g[:,j]-g[fit,j].mean()))/8
+    np.testing.assert_allclose(val,ref,atol=1e-10)
+    d['test.pgs']*=100
+    np.testing.assert_allclose(six.project(d,fit,folder,opt),val)
+    g[~fit,2]+=20
+    components(opt.pgs_dir,d,g)
+    opt.m4_inputs=six.inputs(opt,{'test'})
+    changed=six.project(d,fit,folder,opt)
+    np.testing.assert_allclose(val[fit],changed[fit])
+    assert not np.allclose(val[~fit],changed[~fit])
+    opt.component_pgs=folder/'paths.tsv'
+    paths=[Path(opt.m4_inputs[k]['path']).relative_to(folder) for k in SCORES]
+    pd.DataFrame(dict(component=SCORES,path=paths)).to_csv(opt.component_pgs,sep='\t',index=False)
+    opt.m4_inputs=six.inputs(opt,{'test'})
+    np.testing.assert_allclose(changed,six.project(d,fit,folder,opt))
+    # A disguised endpoint PGS must not be substituted even with an explicit map.
+    opt.component_pgs=folder/'wrong.tsv'
+    pd.DataFrame(dict(component=SCORES,trait=['test']+SCORES[1:])).to_csv(opt.component_pgs,sep='\t',index=False)
+    opt.m4_inputs=six.inputs(opt,{'test'})
+    assert six.project(d,fit,folder,opt) is None
+    print('PASS directional three-way interaction and eight fit-only projections')
     write_data(folder,n=4500)
     D=folder/'data'
+    cohort=pd.read_csv(D/'all.tsv',sep='\t')
+    components(folder/'gwas/main/common',cohort,rng.normal(size=(len(cohort),8)))
     prot=pd.read_csv(D/'prot.raw.tsv',sep='\t')
     features=['LAMP3','CXCL17','WFDC2']+['T'+str(j) for j in range(33)]
     prot.columns=['eid']+features
@@ -53,7 +92,9 @@ def test(folder):
     out=dest/'paper';a=pd.read_csv(out/'protein_adjustment.csv')
     assert a.status.eq('ok').all() and set(features[:3])<=set(a.feature)
     assert a.fit_R2.gt(.1).all()
-    assert len(pd.read_csv(out/'six_models.csv'))==6
+    six_table=pd.read_csv(out/'six_models.csv')
+    assert len(six_table)==6 and six_table.AUC.notna().all()
+    assert pd.read_csv(out/'mean_projection.csv').status.eq('ok').all()
     assert len(pd.read_csv(out/'six_contrasts.csv'))==10
     assert len(pd.read_csv(out/'pathway_validation.csv'))>0
     assert pd.read_csv(out/'module_ablations.csv').p.min()<.05

@@ -176,7 +176,7 @@ def create(src,out):
     import displays
     extensions=displays.add(read,save,order,[DISEASES.get(k,k) for k in order],out)
     art.sort(key=lambda item:item[0])
-    workbook(out/'Tables.xlsx',{'Overview':overview,'Six_models':read('six_models'),'Six_deltas':read('six_contrasts'),
+    workbook(out/'Tables.xlsx',{'Overview':overview,'Six_models':read('six_models'),'M4_inputs':read('mean_projection'),'Six_deltas':read('six_contrasts'),
         'Screens':read('interaction_screen'),'Validation':read('pathway_validation'),'Eligibility':read('cohort'),'Definitions':read('endpoint_source'),
             'Partitions':read('partitions'),'Assay_design':design,'Coverage':read('omics_status'),'Performance':table,
             'Comparisons':read('risk_contrasts'),'Weights':read('weights'),'Continuous':read('continuous_test'),
@@ -185,6 +185,13 @@ def create(src,out):
             'PGS':read('pgs_audit'),'Recovery':read('explanation'),'Paired_recovery':rec,'Residual':read('module_risk_residual'),
             'Cross_platform':read('cross_platform'),'YS_members':panel(members),'YS_paths':panel(paths),'Matched':match})
     warnings=[]
+    if 'M4_status' in overview:
+        missing=int(overview.M4_status.eq('unavailable_component_pgs').sum())
+        warnings.append('Exploratory M4 removes the fit-set linear contribution of each component’s own PGS before averaging. The primary paired comparison is M6 versus M3.')
+        if overview.M4_status.eq("needs_refit").any():
+            warnings.append("Legacy M4 results were excluded. Refit on individual data with eight component scores to estimate M4.")
+        if missing:
+            warnings.append(f'M4 unavailable for {missing} traits. See mean_projection.csv for input coverage and reasons.')
     if 'pgs_overlap_unresolved' in overview and overview.pgs_overlap_unresolved.any():warnings.append('PGS discovery overlap unresolved. Estimates describe internal evaluation.')
     if len(design):warnings.append(f"{(design.outside<design.budget).sum()} assay runs have fewer strict complement markers than the marker budget.")
     if len(read('omics_status')):warnings.append('Inspect sparse and unavailable assay contrasts in the Coverage sheet.')

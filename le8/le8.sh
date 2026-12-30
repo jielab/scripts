@@ -17,6 +17,15 @@ LE8 | Same score, different profiles | YGB GRCh38
   --pathways GMT[.gz]              Offline human Reactome GMT included
   --dir-pgs DIR                    GWAS common root [DIR_GWAS/main/common]
   --pgs-format csx|top|cojo        Read Y/pgs/METHOD/Y.METHOD.pgs[.gz] [csx]
+  --component-pgs FILE             Optional M4 TSV. Header: component<TAB>trait
+                                   or component<TAB>path (absolute or relative to TSV)
+                                   Default trait IDs under --dir-pgs, one per component:
+                                   diet pa smoke sleep bmi nonhdl hba1c bp
+                                   Columns #IID, TRAIT.ALLELE_CT, TRAIT.SCORE_SUM.
+                                   M4 subtracts each fit-centered PGS effect in points,
+                                   then averages and adds covariates. Exploratory only.
+                                   Missing inputs or incomplete coverage skip M4 alone.
+                                   See mean_projection.csv for each component.
   --pgs-provenance SOURCE          unknown|external|out_of_fold|in_sample [unknown]
   --data DIR                       YGB directory with Rdata/ [DIR_YGB]
   --groups FILE                    Validated eid/group TSV [KING map or pairs]

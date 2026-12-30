@@ -169,7 +169,8 @@ def designs(u, weights, adjusted=False):
     base = joined(c,g)
     if adjusted:
         yield "covariates", c
-        yield "minus_pgs", joined(c,u["minus_pgs"])
+        if u.get("minus_pgs") is not None:
+            yield "minus_pgs", joined(c,u["minus_pgs"])
     yield "equal", joined(c,avg)
     yield "pgs", base
     yield "equal_pgs", joined(base,avg)
@@ -248,7 +249,7 @@ def locked(d,u,pgs,opt,out,continuous=False):
     w=np.ones(len(y)) if continuous else d.w.to_numpy(float)
     fit,tune,cal,test=[d.role.eq(r).to_numpy() for r in ("fit","tune","calibrate","test")]
     import six
-    u["minus_pgs"]=six.project(u,fit,out)
+    u["minus_pgs"]=six.project(d,fit,out,opt)
     board=[]; winners={}; pred={}; weight_rows=[]; selected={}
     for scope in ("core","adjusted"):
         adj=scope=="adjusted"
@@ -311,7 +312,7 @@ def locked(d,u,pgs,opt,out,continuous=False):
     main=winners["core"]; adj="adj_"+winners["adjusted"]
     pairs += [(adj,main),("adj_equal_pgs","equal_pgs")]
     keys=six.design(main,adj)
-    pairs=list(dict.fromkeys(pairs+six.comparisons(keys)))
+    pairs=list(dict.fromkeys(pairs+[(i,j) for i,j in six.comparisons(keys) if i in together and j in together]))
     if continuous:
         from metrics import continuous_compare
         scores=continuous_compare(d[test],together,pairs,opt.bootstrap,opt.seed,out)

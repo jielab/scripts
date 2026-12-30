@@ -6,7 +6,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from textwrap import shorten
 CV=['cvd_cad','cvd_afib','stroke_i']
 COLORS=['#9299a7','#c38a4d',blue,'#83578e','#009e92',deep]
-LAB=['Mean','Mean + C','Mean + C + G','Residual mean + C','New + G','New + C + G']
+from six import LABELS as LAB
 CODES=['M'+str(i+1) for i in range(6)]
 
 def heat(ax,m,names=None):
@@ -37,7 +37,7 @@ def comparison(six,contrasts,order,names,legacy=False):
     b.set_title('b    M6 versus M3',loc='left',weight='bold',pad=10)
     fig.text(.03,.947,'How much discrimination comes from the components?',fontsize=15,weight='bold',color=deep)
     fig.text(.03,.090,'      '.join(k+'   '+l for k,l in zip(CODES,LAB)),fontsize=8.7,color=deep,weight='bold')
-    text='C = covariates. G = disease PGS. M4 subtracts the training projection on G. M5 and M6 are selected separately on the tuning set.'
+    text='C = covariates. G = disease PGS. Exploratory M4 adjusts each component for its own PGS before averaging. A dash indicates unavailable data.'
     if legacy:text='Archived runs. M4 needs refitting on individual data. C = covariates. G = disease PGS. New models are selected separately.'
     fig.text(.03,.039,text,fontsize=8.7,color=deep)
     return fig

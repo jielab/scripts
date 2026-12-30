@@ -141,11 +141,8 @@ def split_groups(group, seed):
     return (token % 1000).astype(int)
 
 
-def load_pgs(d, opt, output, y):
-    """Align fresh individual scores by string ID, replacing any cached columns."""
-    audit = []
-    trait=y
-    path = score_file(opt.pgs_dir, trait, opt.pgs_format)
+def read_score(d, path, trait):
+    """Validate one YGB score file and align it to the phenotype row order."""
     x = pd.read_csv(path, sep="\t", dtype={"#IID": str}, keep_default_na=False)
     if x.empty or list(x) != ["#IID", trait + ".ALLELE_CT", trait + ".SCORE_SUM"]:
         raise ValueError(f"Invalid PGS header or empty score file: {path}")
@@ -159,9 +156,18 @@ def load_pgs(d, opt, output, y):
     matched = int(score.notna().sum())
     if not matched:
         raise ValueError(f"No PGS IDs match phenotype eid: {path}")
+    return score, len(x), matched
+
+
+def load_pgs(d, opt, output, y):
+    """Align fresh individual scores by string ID, replacing any cached columns."""
+    audit = []
+    trait=y
+    path = score_file(opt.pgs_dir, trait, opt.pgs_format)
+    score, participants, matched = read_score(d, path, trait)
     d[trait + ".pgs"] = score
     audit.append(dict(trait=trait, method=opt.pgs_format, path=str(path),
-                      participants=len(x), matched=matched, unmatched_phenotypes=len(d)-matched))
+                      participants=participants, matched=matched, unmatched_phenotypes=len(d)-matched))
     for name, stamp in opt.pgs_files.items():
         if name != path.name: raise ValueError("Unexpected PGS receipt")
         stat = path.stat()

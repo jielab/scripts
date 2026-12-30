@@ -106,7 +106,13 @@ def main(base,full=False):
     assert audit.status.isin(["ok","ok_without_YSP"]).all(), audit
     for y,k in expected:
         assert (out/"main"/y/k/"group_paths.csv").is_file()
-    assert len(pd.read_csv(out/'paper/six_models.csv'))==6*len(subset.split(','))
+    models=pd.read_csv(out/'paper/six_models.csv')
+    assert len(models)==6*len(subset.split(','))
+    assert models.loc[models.id=='M4','model_status'].eq('unavailable_component_pgs').all()
+    assert models.loc[models.id!='M4','model_status'].eq('estimated').all()
+    assert pd.read_csv(out/'paper/mean_projection.csv').status.eq('missing_file').all()
+    assert 'M4' not in pd.read_csv(out/'paper/six_ROC.csv').id.values
+    assert len(pd.read_csv(out/'paper/six_contrasts.csv'))==7*len(subset.split(','))
     assert len(pd.read_csv(out/'paper/interaction_screen.csv'))==176*len(expected)//2
     assert pd.read_csv(out/'paper/module_ablations.csv').p.min()<.05
     assert not list(out.rglob("*.lock"))

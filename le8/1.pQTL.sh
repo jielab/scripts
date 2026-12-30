@@ -18,7 +18,7 @@ YGB | Fusco et al., Nature Genetics (2026) | Fig2–6 and source workbooks
 Results: DIR_ANALYSIS/le8/1.pQTL/     Inputs: DIR_GWAS/prot/pQTL/ or --inputs
 COJO: DIR_GWAS/prot/common/ABO/pgs/cojo/ABO.cojo.pgs.gz
 CSx:  DIR_GWAS/main/common/ad/pgs/csx/ad.csx.pgs.gz
-An endpoint CSx score cannot substitute for a protein pPGS. See README.md.
+An endpoint CSx score cannot substitute for a protein pPGS.
 HELP
   exit
 fi

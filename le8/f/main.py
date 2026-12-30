@@ -31,6 +31,7 @@ def options():
         default=Path(os.getenv("DIR_YGB", WORK / "phe/ygb")),
         help="phenotype root containing Rdata/",
     )
+    p.add_argument("--component-pgs",type=Path,help="Optional M4 TSV with component and trait or path")
     p.add_argument("--groups", type=Path, help="KING component TSV with eid and group")
     p.add_argument(
         "--pgs", dest="genes", type=csv, help="traits without .pgs, defaults to all traits in --Y"
@@ -210,6 +211,14 @@ def analyze(o, y, out, tmp):
             failure=str(info.get(name,""))
             if failure.startswith(("failed_","missing_","insufficient_","degenerate_","recovery_only")):
                 print(f"{y} {name}: {failure}. Retaining all estimable results.",flush=True)
+    if o.check_only and not sparse:
+        import six
+        result=six.project(d,d.role.eq("fit").to_numpy(),out,o)
+        info["M4_status"]="inputs_ok" if result is not None else "unavailable_component_pgs"
+    elif (out/"six_models.csv").is_file():
+        info["M4_status"]=pd.read_csv(out/"six_models.csv").set_index("id").loc["M4","model_status"]
+    else:
+        info["M4_status"]="not_fitted"
     info.setdefault("winner","")
     pd.DataFrame([info]).to_csv(out / "status.csv", index=False)
     print(info, flush=True)
@@ -257,7 +266,11 @@ def aggregate(o, out):
             raise ValueError(f"Re-run {y} with explicit per-trait PGS files before aggregation")
         if r["options"].get("assay_policy") != o.assay_policy:
             raise ValueError(f"{y} uses an earlier analysis policy. Re-run selected traits with this version.")
-        keys += [k for k in ("pathways","cojo_root","protein_scores","protein_source") if k in r["options"]]
+        import six
+        legacy_m4=(src/"six_models.csv").is_file() and r["options"].get("m4_definition")!=six.DEFINITION
+        if legacy_m4:
+            print(f"{y} | Suppressing the old M4 until refit with component PGSs.",flush=True)
+        keys += [k for k in ("pathways","cojo_root","protein_scores","protein_source","m4_definition","m4_inputs") if k in r["options"]]
         signature = [r["code_sha256"],r["packages"]] + [r["options"][k] for k in keys]
         if sources and signature != previous:
             raise ValueError("Heterogeneous runs. Aggregate compatible traits separately")
@@ -277,6 +290,8 @@ def aggregate(o, out):
                 df = pd.read_csv(f, dtype=str, keep_default_na=False)
             except pd.errors.EmptyDataError:
                 continue
+            if legacy_m4 and f.parent == src:
+                df=six.without_old_m4(f.name, df)
             df["Y"] = y
             if f.parent != src:
                 df["platform"] = f.parent.name
@@ -358,6 +373,9 @@ if __name__ == "__main__":
     if o.plan_only: raise SystemExit(0)
     if o.command=="run":
         from cohort import find_file
+        import six
+        o.m4_definition=six.DEFINITION
+        o.m4_inputs=six.inputs(o,set(DEFAULT_TRAITS)|set(o.Y))
         inp=find_file(o.data,"all")
         if not inp: raise FileNotFoundError(str(o.data/"Rdata/all.rds"))
         o.baseline_env={k:os.environ.get(k,"") for k in ("LE8_BASELINE_MED_COLUMNS","LE8_BASELINE_MAP","LE8_BASELINE_MED_FILE")}

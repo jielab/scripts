@@ -23,7 +23,7 @@ def summarize(src,out):
         keys=['equal','adj_equal','adj_equal_pgs','adj_minus_pgs',r.winner,'adj_'+r.adjusted_winner]
         for i,k in enumerate(keys):
             rec=dict(Y=y,id=CODES[i],label=LAB[i],model=k,status='needs_refit')
-            if (y,k) in t.index:
+            if i != 3 and (y,k) in t.index:
                 rec.update(t.loc[(y,k)].to_dict(),status='available')
             values.append(rec)
         comp=c[(c.Y==y)&(c.model==keys[-1])&(c.reference=='adj_equal_pgs')].iloc[0].to_dict()
@@ -62,7 +62,7 @@ def summarize(src,out):
         if y in set(paths.Y):save(routes(paths,y),out,'Pathways_'+y)
     report=pd.DataFrame({'Methods':[
         'Aggregate reanalysis. M4 cannot be reconstructed without individual data.',
-        'M1 mean. M2 mean plus covariates. M3 adds disease PGS. M4 covariates and residualized mean.',
+        'M1 mean. M2 mean plus covariates. M3 adds disease PGS. M4 requires eight component-specific PGSs and covariates.',
         'M5 core winner and M6 adjusted winner, both include the disease PGS. M6 minus M3 holds the adjustment set constant.',
         'Archived conjunction requires equal direction. P = maximum of the two P values, otherwise 1. BH over available terms across both scales.',
         'Only existing single-product tests are in the conjunction table. New hierarchical terms need a fresh run.',
