@@ -2,6 +2,9 @@
 import gzip,os,subprocess,shutil,re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sys
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "f"))
+from gwas_files import resolve_gwas
 from collections import defaultdict
 import numpy as np
 import pandas as pd
@@ -12,7 +15,7 @@ ANCHORS={'rs1953558':('14','OR11H7'), 'rs10772420':('12','Quinine'),
 TRAITS=['Cog','NonCog','G740','G741','G857','G858','G738','G855']
 COLS='SNP CHR POS EA NEA BETA SE P'.split()
 def files(a):
-    return {t:(a.edu if t in ('Cog','NonCog') else a.food)/k/'gwas'/(k+'.gz')
+    return {t:resolve_gwas(a.edu if t in ('Cog','NonCog') else a.food, k, required=False)
             for t in TRAITS for k in [{'Cog':'eduYcog','NonCog':'eduNcog'}.get(t,t)]}
 
 def scan(item):

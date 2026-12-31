@@ -143,8 +143,8 @@ def draw(q,e,bev,sizes,ntraits,out,stem='FLT_Graphical_Abstract'):
     # D. Matched estimates from the component model
     heading(899,661,'D','Components of educational attainment')
     tx(899,704,'Genetic correlations with preference for the unsweetened version',14.5,ink)
-    key(912,744,'Cog',blue,'s')
-    key(1045,744,'NonCog',purple,'s')
+    key(912,744,'Cog EA',blue,'s')
+    key(1045,744,'NonCog EA',purple,'s')
     height=lambda v:918-311*v
     for t in [0,.2,.4]:
         yy=height(t)
@@ -160,9 +160,9 @@ def draw(q,e,bev,sizes,ntraits,out,stem='FLT_Graphical_Abstract'):
             for h in [low,high]:line(xc-9,h,xc+9,h,navy,1.5,3)
             tx(xc,high-17,num(r.estimate),14,col,True,'center')
     delta=q.loc['common_NonCog_minus_Cog']
-    tx(899,984,'Combined difference, NonCog minus Cog',14.2,ink,True)
+    tx(899,984,'Combined difference, NonCog EA minus Cog EA',14.2,ink,True)
     tx(1662,984,num(delta.estimate)+'  ('+ci(delta)+')',14.2,purple,True,'right')
-    tx(899,1018,'Cog captures overlap with cognitive performance. NonCog is the remainder.',13.2,muted)
+    tx(899,1018,'Cog EA captures overlap with cognitive performance. NonCog EA is the residual component.',13.2,muted)
     # Review caption
     ax.add_patch(pat.Rectangle((0,1053),1720,127,fc=navy))
     contrast=q.loc['common_preference_minus_general_EA']

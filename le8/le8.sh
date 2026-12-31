@@ -19,7 +19,7 @@ LE8 | Same score, different profiles | YGB GRCh38
   --pgs-format csx|top|cojo        Read Y/pgs/METHOD/Y.METHOD.pgs[.gz] [csx]
   --component-pgs FILE             Optional M4 TSV. Header: component<TAB>trait
                                    or component<TAB>path (absolute or relative to TSV)
-                                   Default trait IDs under --dir-pgs, one per component:
+                                   Disabled by default. Explicit maps need all components:
                                    diet pa smoke sleep bmi nonhdl hba1c bp
                                    Columns #IID, TRAIT.ALLELE_CT, TRAIT.SCORE_SUM.
                                    M4 subtracts each fit-centered PGS effect in points,
@@ -45,6 +45,9 @@ LE8 | Same score, different profiles | YGB GRCh38
   --analysis-root DIR              Output [DIR_ANALYSIS/le8]
   --submit auto|local|hpc          Execution [auto]
   --queue NAME --cores N           LSF queue [38] and CPU budget [24]
+  Tail audit is automatic for incident endpoints, all 8 scores and fit-only tails.
+  Reports: paper/tail_P95.csv (BMI, bb_LDL, BP and LE8), Tail.xlsx and tail_*.csv. No effect on M1-M6 or assay selection.
+  Matched peers are unrelated clinical matches, not biological twins.
   --tables-only                    Paper mode only. Skip paper/ figures and XLSX
   --plan-only                      Print requested jobs without reading inputs
   --check-only                     Build cohorts and audits only into checks/Y

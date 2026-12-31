@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 from pathlib import Path
+from gwas_files import candidates, resolve_gwas
 
 CONTRACT = "flt-icd-panel-6"
 
@@ -29,7 +30,7 @@ RELEASE = {"Cog": "eduYcog", "NonCog": "eduNcog"}
 
 def component_paths(env):
     root = Path(env.get("FLT_OUTCOME_COMMON") or Path(env["FLT_GWAS"])/"main/common")
-    return {label: root/name/"gwas"/(name+".gz") for label, name in RELEASE.items()}
+    return {label: resolve_gwas(root, name, required=False) for label, name in RELEASE.items()}
 
 
 def selected_components(env):
@@ -37,7 +38,8 @@ def selected_components(env):
     missing = [p for p in paths.values() if not p.is_file()]
     if missing:
         if len(missing) == 1 or env.get("FLT_REQUIRE_COMPONENTS") == "1":
-            raise FileNotFoundError("Missing education component GWAS: " + ", ".join(map(str, missing)))
+            searched = [" or ".join(map(str, candidates(p.parents[2], p.parent.parent.name))) for p in missing]
+            raise FileNotFoundError("Missing education component GWAS: " + ", ".join(searched))
         return {}
     if paths["Cog"].samefile(paths["NonCog"]):
         raise ValueError("eduYcog and eduNcog resolve to the same file")

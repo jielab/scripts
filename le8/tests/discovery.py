@@ -85,8 +85,10 @@ def test(folder):
     gmt=folder/'test.gmt'
     gmt.write_text('Synthetic set\tTEST\t'+'\t'.join(features[:6])+'\n')
     dest=folder/'analysis'
+    mapping=folder/'components.tsv'
+    pd.DataFrame(dict(component=SCORES,trait=SCORES)).to_csv(mapping,sep='\t',index=False)
     opt=['--submit','local','--traits','cvd_cad','--analysis-root',dest,'--cores',1]
-    call('run',*opt,'--data',D,'--dir-pgs',folder/'gwas/main/common','--cojo-root',q,
+    call('run',*opt,'--component-pgs',mapping,'--data',D,'--dir-pgs',folder/'gwas/main/common','--cojo-root',q,
          '--iterations',6,'--trees',4,'--bootstrap',22,'--pathways',gmt)
     call('paper',*opt)
     out=dest/'paper';a=pd.read_csv(out/'protein_adjustment.csv')

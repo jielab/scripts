@@ -38,6 +38,7 @@ GWAS inputs:
   --dir-gwas-X DIR                 Exposure GWAS [DIR_GWAS/flt/common].
   --dir-gwas-Y DIR                 Outcome GWAS [DIR_GWAS/main/common].
   --gwas-Y CSV                     Outcomes [ad,asthma,dementia,edu,mdd].
+                                   Each GWAS uses ID/gwas/ID.gz, then ID.EUR/gwas/ID.EUR.gz.
   --dir-gwas-cov DIR               Covariate GWAS [DIR_GWAS/covs/common].
   --gwas-cov CSV                   Covariates [none in the article run].
   --traits FILE                   X metadata TSV: gwas_id, name, item_raw, category.
@@ -51,8 +52,8 @@ GWAS inputs:
 
   0f/0os.sh detects DIR_GWAS. Paths beginning data/gwas/ use that root;
   absolute paths are used directly; other relative paths use the working directory.
-  Input layout: <common>/<ID>/gwas/<ID>.gz. X IDs come from the trait metadata;
-  Y and cov IDs come from the selected lists and their metadata registries.
+  X IDs come from the trait metadata. Y and cov IDs come from the selected lists
+  and their metadata registries. Only file discovery can add a .EUR suffix.
   Auxiliary .thin.gz, .sumstats.gz and .tab.gz files are not separate inputs.
   Explicit --gwas-Y/--gwas-cov lists also filter a supplied metadata TSV.
 
@@ -85,8 +86,8 @@ Options:
   Fresh runs create their own references, cohort files and MR instruments.
   Set FLT_GCTA and FLT_COJO_LD38 for a new conditional selection on an rsID panel.
   Without those settings the primary selection uses fresh PLINK EUR clumping.
-  With edu, the full run also reads eduYcog/gwas/eduYcog.gz and
-  eduNcog/gwas/eduNcog.gz under the same --dir-gwas-Y root as edu.
+  With edu, the full run also looks up eduYcog and eduNcog in --dir-gwas-Y
+  using the same exact-ID then .EUR search order.
   The labels in tables remain Cog and NonCog. Both files must have usable N.
   QTL inputs: DIR_FILES/eqtl/{cis-eQTL-brain,cis-eQTL-SMR,cis-eQTL-FDR0.05.gz,gtex}.
   The GTEx GCT, lookup table and v8 tissue files are read directly.

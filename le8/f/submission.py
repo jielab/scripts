@@ -53,7 +53,15 @@ def create(src,out):
     match=read('matched_profiles');design=read('design');art=[]
     if 'p' in match and 'supported_strata' not in match:
         match=match.drop(columns=['p','lower','upper','q','q_across_requested'],errors='ignore')
+    import ncr
+    with plt.rc_context():
+        plates=ncr.publish(out)
+    article=all('NCR_Fig'+str(i) in plates for i in range(1,6))
     def save(fig,k,name,tables):
+        if article:
+            plt.close(fig)
+            workbook(out/('Audit_'+k+'.out.xlsx'),tables)
+            return
         for ext in ['pdf','svg','png']:fig.savefig(out/(k+'.'+ext),dpi=340,bbox_inches='tight',pad_inches=.10)
         plt.close(fig)
         workbook(out/(k+'.out.xlsx'),tables)
@@ -176,7 +184,7 @@ def create(src,out):
     import displays
     extensions=displays.add(read,save,order,[DISEASES.get(k,k) for k in order],out)
     art.sort(key=lambda item:item[0])
-    workbook(out/'Tables.xlsx',{'Overview':overview,'Six_models':read('six_models'),'M4_inputs':read('mean_projection'),'Six_deltas':read('six_contrasts'),
+    workbook(out/'Tables.xlsx',{'Overview':overview,'Six_models':read('six_models'),**({'M4_inputs':read('mean_projection')} if len(read('mean_projection')) else {}),'Six_deltas':read('six_contrasts'),
         'Screens':read('interaction_screen'),'Validation':read('pathway_validation'),'Eligibility':read('cohort'),'Definitions':read('endpoint_source'),
             'Partitions':read('partitions'),'Assay_design':design,'Coverage':read('omics_status'),'Performance':table,
             'Comparisons':read('risk_contrasts'),'Weights':read('weights'),'Continuous':read('continuous_test'),
@@ -185,7 +193,7 @@ def create(src,out):
             'PGS':read('pgs_audit'),'Recovery':read('explanation'),'Paired_recovery':rec,'Residual':read('module_risk_residual'),
             'Cross_platform':read('cross_platform'),'YS_members':panel(members),'YS_paths':panel(paths),'Matched':match})
     warnings=[]
-    if 'M4_status' in overview:
+    if 'M4_status' in overview and overview.M4_status.ne('not_requested').any():
         missing=int(overview.M4_status.eq('unavailable_component_pgs').sum())
         warnings.append('Exploratory M4 removes the fit-set linear contribution of each component’s own PGS before averaging. The primary paired comparison is M6 versus M3.')
         if overview.M4_status.eq("needs_refit").any():
@@ -196,8 +204,16 @@ def create(src,out):
     if len(design):warnings.append(f"{(design.outside<design.budget).sum()} assay runs have fewer strict complement markers than the marker budget.")
     if len(read('omics_status')):warnings.append('Inspect sparse and unavailable assay contrasts in the Coverage sheet.')
     lines=['# LE8 | YGB','',*warnings,'','## Incident disease · held-out AUC','']
-    for y,r in v.iterrows():
-        lines.append(f"- {DISEASES.get(y,y)} ({int(r.n):,})  {r.equal_pgs_AUC:.4f} → {r.test_AUC:.4f}, paired Δ {r.delta_AUC:+.4f} ({r.delta_AUC_low:+.4f} to {r.delta_AUC_high:+.4f}).")
+    six=read('six_models');dc=read('six_contrasts')
+    if len(six) and len(dc):
+        scores=six.pivot(index='Y',columns='id',values='AUC')
+        lines+=['M3 versus M6, holding covariates and PGS constant.']
+        for r in dc.query("measure=='AUC' and id=='M6' and versus=='M3'").itertuples():
+            lines.append(f"- {DISEASES.get(r.Y,r.Y)}  {scores.loc[r.Y,'M3']:.4f} → {scores.loc[r.Y,'M6']:.4f}, paired Δ {r.delta_AUC:+.4f} ({r.lower:+.4f} to {r.upper:+.4f}).")
+    else:
+        lines.append('Unadjusted comparison with mean + PGS.')
+        for y,r in v.iterrows():
+            lines.append(f"- {DISEASES.get(y,y)} ({int(r.n):,})  {r.equal_pgs_AUC:.4f} → {r.test_AUC:.4f}, paired Δ {r.delta_AUC:+.4f} ({r.delta_AUC_low:+.4f} to {r.delta_AUC_high:+.4f}).")
     if 'test_R2' in overview:
         lines+=['','## Continuous traits · held-out R²','']
         for r in overview.dropna(subset=['test_R2']).itertuples():
@@ -209,6 +225,7 @@ def create(src,out):
         ('<p><a href="Explainers.xlsx">Explainers.xlsx</a></p>' if (out/'Explainers.xlsx').is_file() else '')+
         ''.join('<p>'+escape(t)+'</p>' for t in extensions if not t.startswith('##'))+
         overview[[c for c in ['Y','n','winner','equal_pgs_AUC','test_AUC','adjusted_AUC','test_R2'] if c in overview]].to_html(index=False,float_format=lambda a:f'{a:.4f}',na_rep='–',border=0)+
+        ''.join(f'<h2>{k}</h2><a href="{k}.pdf">PDF</a> · <a href="{k}.svg">SVG</a><img src="{k}.svg">' for k in plates)+
         ''.join(f'<h2>{name}</h2><a href="{k}.pdf">PDF</a> · <a href="{k}.out.xlsx">Source data</a><img src="{k}.svg">' for k,name in art))
 if __name__=='__main__':
     from pathlib import Path

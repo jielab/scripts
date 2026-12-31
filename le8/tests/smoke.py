@@ -32,6 +32,7 @@ def write_data(base,n=5000):
     d["smoke.c"]=np.where(pts[:,2]==0,"current","never")
     d["alcohol_days"]=rng.integers(1,7,n); d["alcohol_units"]=rng.integers(1,4,n)
     d["bmi"]=21+23*x[:,4]; d["sbp"]=110+45*x[:,7]; d["sleep_duration"]=8-4*x[:,3]
+    d["bb_LDL"]=2+2*x[:,5]; d["dbp"]=60+35*x[:,7]
     d["nonhdl"]=120+80*x[:,5]; d["hba1c_ngsp"]=5+3*x[:,6]
     d.loc[ix%67==0,"date_death"]="2014-01-01"
     d.loc[ix%47==0,"date_lost"]="2012-07-01"
@@ -107,10 +108,10 @@ def main(base,full=False):
     for y,k in expected:
         assert (out/"main"/y/k/"group_paths.csv").is_file()
     models=pd.read_csv(out/'paper/six_models.csv')
-    assert len(models)==6*len(subset.split(','))
-    assert models.loc[models.id=='M4','model_status'].eq('unavailable_component_pgs').all()
-    assert models.loc[models.id!='M4','model_status'].eq('estimated').all()
-    assert pd.read_csv(out/'paper/mean_projection.csv').status.eq('missing_file').all()
+    assert len(models)==5*len(subset.split(','))
+    assert set(models.id)=={'M1','M2','M3','M5','M6'}
+    assert models.model_status.eq('estimated').all()
+    assert not (out/'paper/mean_projection.csv').exists()
     assert 'M4' not in pd.read_csv(out/'paper/six_ROC.csv').id.values
     assert len(pd.read_csv(out/'paper/six_contrasts.csv'))==7*len(subset.split(','))
     assert len(pd.read_csv(out/'paper/interaction_screen.csv'))==176*len(expected)//2
@@ -131,6 +132,13 @@ def main(base,full=False):
     assert not (out/"main/edu/met").exists()
     assert (a/"cross_platform.csv").is_file()
     assert (out/"paper/index.html").is_file()
+    mask=pd.read_csv(out/"paper/tail_masked.csv")
+    assert set(mask.Y)=={k for k,l in expected}
+    assert (mask.n+mask.below_mean_n==mask.tail_n).all()
+    assert np.allclose((mask.risk/mask.population_risk).fillna(0),mask.vs_population.fillna(0))
+    assert mask[mask.mean_source!='fit'].q_across_requested.isna().all()
+    assert (mask[mask.measure=='LDL'].eligible_n>0).all()
+    assert not list(out.rglob("*.lock"))
     assert set(pd.read_csv(a/"interaction_joint.csv").block)>= {"LE8_by_PGS","all_nonlinear_GxE","sleep_alcohol_PGS"}
     assert pd.read_csv(a/"interaction_tests.csv").query('family=="LE8_by_LE8"').shape[0]==28
     assert not (pd.read_csv(a/"prot/group_paths.csv").causal_identified.any())

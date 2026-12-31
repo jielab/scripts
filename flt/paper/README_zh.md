@@ -2,16 +2,16 @@
 
 **Shared genetic influences on educational attainment and preference for unsweetened coffee and tea**
 
-基于 jielab/scripts 的 77d2e00807bdad3ba7766772eee46f34aea31132。本包包含完整 flt/ 目录和最新版论文分析代码。直接替换 scripts/flt/ 即可。保留 scripts/0f/、scripts/diet/ 和已安装的运行环境。flt.sh 保持原样。
+基于 jielab/scripts 的 e7ddda33。本包包含完整 flt/ 目录和最新版论文分析代码。直接替换 scripts/flt/ 即可。保留 scripts/0f/、scripts/diet/ 和已安装的运行环境。完整运行请先看 ../study/Run_zh.md。本文主要介绍已有 D33 结果的复核。
 
 ## 直接复核已经完成的一次运行
 
-本包的 flt.sh 与上一版完全一致。只需读取已经生成的 paper/main/Source_Data.zip。若同目录有 FLT_manifest.json 和 Supplementary_Tables.xlsx，程序还会检查输入文件的散列与工作簿中的 D33。无需 R、联网、LSF 或重新运行任何 GWAS。使用已有的 publication-python 环境，依赖 numpy、scipy、pandas、matplotlib 和 openpyxl。
+只需读取已经生成的 paper/main/Source_Data.zip。若同目录有 FLT_manifest.json 和 Supplementary_Tables.xlsx，程序还会检查输入文件的散列与工作簿中的 D33。无需 R、联网、LSF 或重新运行任何 GWAS。使用已有的 publication-python 环境，依赖 numpy、scipy、pandas、matplotlib 和 openpyxl。
 
 将完整包放在 HPC 的个人主目录。可以先在独立目录测试，不必改动现有 scripts/flt。
 
     review_dir=$(mktemp -d "$HOME/flt_review.XXXXXX") &&
-    tar -xzf "$HOME/FLT_full_D33_20261223.tar.gz" -C "$review_dir" &&
+    tar -xzf "$HOME/FLT_NHB_code_v2.tar.gz" -C "$review_dir" &&
     cd "$review_dir/flt" &&
     ./flt.paper.sh highlights --dir-output /work/sph-huangj/analysis/flt
 
@@ -28,7 +28,7 @@
 
     cd /work/sph-huangj/scripts &&
     stage=$(mktemp -d "$PWD/.flt_stage.XXXXXX") &&
-    tar -xzf "$HOME/FLT_full_D33_20261223.tar.gz" -C "$stage" &&
+    tar -xzf "$HOME/FLT_NHB_code_v2.tar.gz" -C "$stage" &&
     test -x "$stage/flt/flt.paper.sh" &&
     previous="flt_backup_$(date +%Y%m%d_%H%M%S)" &&
     test ! -e "$previous" &&
@@ -63,12 +63,12 @@ unzip -p Source_Data.zip status.json
 
 ## 如需全流程从零重跑
 
-这一步对当前教育文章不是必需的。只有希望未来全流程连两个协变量 GWAS 都不再纳入时才需要。上游原版命令省略 --adjustments none 时仍使用原有默认值。请在独立目录运行以保护既有结果，不要同时传 --gwas-cov。不要用 resume 改动已冻结的分析设计。
+当前默认不纳入协变量 GWAS。更换结局需要重新运行上游分析。请在独立目录运行以保护既有结果，不要同时传 --gwas-cov。不要用 resume 改动已冻结的分析设计。
 
 ```bash
 cd /work/sph-huangj/scripts/flt
 OUT=/work/sph-huangj/analysis/flt_no_cov
-./flt.sh run --gwas-Y anxiety,bald0,bmi,edu,mdd --adjustments none --dir-output "$OUT" --submit hpc --queue 38 --cores 20
+./flt.sh run --gwas-Y ad,asthma,dementia,edu,mdd --adjustments none --dir-output "$OUT" --submit hpc --queue 38 --cores 20
 ```
 
 等分析作业成功完成后，从同一个根目录导出。

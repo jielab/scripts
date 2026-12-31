@@ -249,7 +249,7 @@ def locked(d,u,pgs,opt,out,continuous=False):
     w=np.ones(len(y)) if continuous else d.w.to_numpy(float)
     fit,tune,cal,test=[d.role.eq(r).to_numpy() for r in ("fit","tune","calibrate","test")]
     import six
-    u["minus_pgs"]=six.project(d,fit,out,opt)
+    u["minus_pgs"]=six.project(d,fit,out,opt) if opt.component_pgs else None
     board=[]; winners={}; pred={}; weight_rows=[]; selected={}
     for scope in ("core","adjusted"):
         adj=scope=="adjusted"
@@ -327,7 +327,7 @@ def locked(d,u,pgs,opt,out,continuous=False):
                       delta_vs_flexible_total=scores[main]-scores["flex_total"],
                       adjusted_AUC=scores[adj],adjusted_delta_AUC=scores[adj]-scores["adj_equal_pgs"])
         validation_strata(d,u,together,[main,"equal_pgs",adj,"adj_equal_pgs"],out)
-    six.exports(out,keys,d[test],scores,together,continuous)
+    six.exports(out,keys,d[test],scores,together,continuous,include_m4=bool(opt.component_pgs))
     pd.DataFrame([report]).to_csv(out/"primary.csv",index=False)
     return main,together,adj
 
@@ -627,9 +627,6 @@ def composition(v,out):
              ("BMI_BP_zero_vs_neither",both,v["bmi.pts"].gt(0)&v["bp.pts"].gt(0)),
              ("PA100_smoker_vs_BMI0_sleep100",v["pa.pts"].eq(100)&smoker,
                v["bmi.pts"].eq(0)&v["sleep.pts"].eq(100))]
-    if {"bmi","sleep_duration"}<=set(v):
-        options.append(("PA100_smoker_vs_BMI50_sleep8",v["pa.pts"].eq(100)&smoker,
-                        v.bmi.ge(50)&v.sleep_duration.eq(8)))
     rows=[]
     for label,a,b in options:
         tmp=v[a^b].copy()

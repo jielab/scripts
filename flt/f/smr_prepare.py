@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from gwas_files import resolve_gwas
 
 
 def main():
@@ -18,7 +19,7 @@ def main():
     for group, trait in (("flt", env["FLT_PAIR_FLT"]), ("brain", env["FLT_PAIR_BRAIN"])):
         key_env = "FLT_EXPOSURE_COMMON" if group == "flt" else "FLT_OUTCOME_COMMON"
         root = Path(env.get(key_env, str(Path(env["FLT_GWAS"]) / ("main" if group == "brain" else group) / "common")))
-        source = root / trait / "gwas" / (trait + ".gz")
+        source = resolve_gwas(root, trait)
         stat = source.stat()
         identity = [str(source.resolve()), stat.st_size, stat.st_mtime_ns,
                     hashlib.sha256(script.read_bytes()).hexdigest(),

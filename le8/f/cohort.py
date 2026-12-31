@@ -307,6 +307,7 @@ def prepare(opt, y, output, tmp):
         d["never_smoker"] = smoke.isin(["never","0","0.0"])
     for k in [
         "bmi",
+        "bb_LDL",
         "nonhdl",
         "hba1c_ngsp",
         "sbp",

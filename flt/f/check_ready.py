@@ -54,6 +54,8 @@ def gwas_audit(env, output=None):
                     raise ValueError(f"Component path mismatch: {trait}")
                 if not info["first_N"]:
                     print(f"[GWAS] {release}: first N missing, later records have usable N.")
+            if output is None and (group == "brain" or info["file_id"] != (RELEASE[trait] if group == "edu" else trait)):
+                print(f"[GWAS] {trait} -> {info['file_id']} | {info['path']}")
             audit.append(dict(release_id=release, **info))
         except (ValueError, OSError, EOFError) as exc:
             errors.append(str(exc))

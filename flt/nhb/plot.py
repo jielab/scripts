@@ -39,6 +39,11 @@ def canvas(h):
     fig=plt.figure(figsize=(7.5,h/100),facecolor='white')
     ax=fig.add_axes([0,0,1,1]);ax.set(xlim=(0,750),ylim=(h,0));ax.axis('off')
 def save(name):
+    import re
+    for item in fig.findobj(mpl.text.Text):
+        old=item.get_text()
+        new=re.sub(r'\b(NonCog|Cog)(?:EA\b|\b(?! EA\b))',r'\1 EA',old)
+        if new!=old:item.set_text(new)
     fig.canvas.draw()
     for z in ax.texts:
         r=z.get_window_extent(fig.canvas.get_renderer())
@@ -179,9 +184,13 @@ def fig3():
 def s1():
     canvas(533)
     hd(8,17,'a','The complete screen ordered by genetic correlation with education')
-    order=['edu','anxiety','mdd','bmi','bald0']
+    order=['edu']+[k for k in B[1].outcome.unique() if k!='edu']
+    if set(order)=={'edu','anxiety','mdd','bmi','bald0'}:
+        order=['edu','anxiety','mdd','bmi','bald0']
     z=B[1].pivot(index='outcome',columns='food',values='rg').loc[order,ea.index]
-    labels=['Education','Anxiety','MDD','BMI','Hair loss']
+    short={'edu':'Education','ad':'AD','asthma':'Asthma','dementia':'Dementia',
+           'mdd':'MDD','anxiety':'Anxiety','bmi':'BMI','bald0':'Hair loss'}
+    labels=[short.get(k,k) for k in order]
     for i,k in enumerate(order):
         y=62+27*i;T(8,y+13,labels[i],9,ink,int(i==0))
         for j,v in enumerate(z.loc[k]):heat(109+j*3.41,y,3.41,26,v,.60,withtext=False,divide=0)
@@ -194,7 +203,7 @@ def s1():
     L(8,254,740,254)
     hd(8,279,'b','Beverage ratings and derived scores')
     names=['Coffee, sugar','Coffee, no sugar','Tea, sugar','Tea, no sugar','Coffee preference','Tea preference','Coffee maximum','Tea maximum']
-    for i,lab in enumerate(['Education','Anxiety','MDD','BMI','Hair loss']):
+    for i,lab in enumerate(labels):
         ctr(196+i*70,312,lab,8.55,ink,1)
     for i,k in enumerate(items):
         T(9,341+i*24,names[i],9,ink)

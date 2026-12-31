@@ -113,7 +113,7 @@ def design(main,adj):
 def comparisons(keys):
     return [(keys[i-1],keys[j-1]) for i,j in [(2,1),(3,2),(4,2),(4,3),(5,1),(6,1),(6,2),(6,3),(6,4),(6,5)]]
 
-def exports(out,keys,test,scores,pred,continuous):
+def exports(out,keys,test,scores,pred,continuous,*,include_m4):
     mode='continuous' if continuous else 'risk'
     measure='R2' if continuous else 'AUC'
     t=pd.read_csv(out/(mode+'_test.csv')).set_index('model').reindex(keys).reset_index()
@@ -122,6 +122,8 @@ def exports(out,keys,test,scores,pred,continuous):
     t.insert(2,'measure',measure)
     t['model_status']=['estimated' if k in pred else 'unavailable_component_pgs' for k in keys]
     t['exploratory']=t.id.eq('M4')
+    if not include_m4:
+        t=t.loc[t.id!='M4']
     t.to_csv(out/'six_models.csv',index=False)
     c=pd.read_csv(out/(mode+'_contrasts.csv'))
     lookup=dict(zip(keys,codes))

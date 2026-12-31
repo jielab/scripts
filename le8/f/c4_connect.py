@@ -187,6 +187,8 @@ def cluster(x, ix, eligible, name, loading, signature, train, k, seed, feat):
         z = z / np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-9)
         orient = np.sign(z[np.arange(len(z)), np.argmax(abs(z), axis=1)])
         z = z * np.where(orient == 0, 1, orient)[:, None]
+        if len(np.unique(z, axis=0)) < nc:
+            raise ValueError("Degenerate proxy group")
         groups = KMeans(n_clusters=nc, n_init=15, random_state=seed).fit_predict(z)
         if len(np.unique(groups)) != nc:
             raise ValueError("Degenerate proxy group")
@@ -250,14 +252,6 @@ def profile_matches(d, u, rows, train, test, scores, labels, out, seed, k):
             v["bmi.pts"].eq(0) & v["sleep.pts"].eq(100),
         )
     ]
-    if "bmi" in v and "sleep_duration" in v:
-        cases.append(
-            (
-                "PA100_smoker_vs_BMI50_sleep8",
-                v["pa.pts"].eq(100) & smoking,
-                (v.bmi >= 50) & v.sleep_duration.eq(8),
-            )
-        )
     cases.append(
         (
             "any_zero_vs_none",
@@ -301,7 +295,7 @@ def profile_matches(d, u, rows, train, test, scores, labels, out, seed, k):
     pd.DataFrame(ans).to_csv(out / "matched_profiles.csv", index=False)
 
 
-def explain(layer, d, u, primary, opts, out, tmp, bridge):
+def explain(layer, d, u, primary, opts, out, tmp, bridge, assays=None):
     out.mkdir(exist_ok=True)
     rows, raw, names, source = load_biom(opts.data, layer, d, tmp)
     sub = d.iloc[rows].reset_index(drop=True)
@@ -424,6 +418,8 @@ def explain(layer, d, u, primary, opts, out, tmp, bridge):
         meta["YSP_support"]="insufficient complement or degenerate clusters"
     (out / "design.json").write_text(json.dumps(meta, indent=2))
     modules = np.column_stack(allmods)
+    if assays is not None:
+        assays[layer]=(np.asarray(rows),modules[:,ranges['YS']].copy())
     pd.DataFrame(allmembers).to_csv(out / "module_members.csv", index=False)
     fidel = pd.DataFrame(reconstruction)
     fidel["delta_vs_NS"] = fidel.r2 - fidel.pillar.map(

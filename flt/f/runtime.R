@@ -31,7 +31,7 @@ flt_gwas_common <- function(group) {
     ifelse(group == "brain", outcome_common, ifelse(group == "flt", exposure_common,
            ifelse(group == "covs", covariate_common, file.path(root,group,"common"))))
 }
-flt_gwas_file <- function(group, id) {
+flt_gwas_file <- function(group, id, required = TRUE) {
     if (!length(id)) return(character())
     if (identical(group, "edu")) {
         # The Python runner resolves each physical path once. Model labels and caches
@@ -42,7 +42,24 @@ flt_gwas_file <- function(group, id) {
         if (any(!nzchar(paths) | !file.exists(paths))) stop("Missing education component GWAS: ", paste(paths, collapse = ", "))
         return(paths)
     }
-    file.path(flt_gwas_common(group),id,"gwas",paste0(id,".gz"))
+    # Keep trait names unchanged in statistical models. Only the physical
+    # input file may have a .EUR suffix. This also handles mixed FLT/Y pairs.
+    roots <- flt_gwas_common(group)
+    ids <- as.character(id)
+    exact <- file.path(roots, ids, "gwas", paste0(ids, ".gz"))
+    eur_id <- ifelse(endsWith(ids, ".EUR"), ids, paste0(ids, ".EUR"))
+    eur <- file.path(roots, eur_id, "gwas", paste0(eur_id, ".gz"))
+    absent <- !file.exists(exact) | dir.exists(exact)
+    if (any(absent)) {
+        use <- absent & file.exists(eur) & !dir.exists(eur)
+        missing <- absent & !use
+        if (required && any(missing)) {
+            paths <- ifelse(exact == eur, exact, paste(exact, "or", eur))
+            stop("Missing GWAS. Checked ", paste(paths[missing], collapse = ", "))
+        }
+        exact[use] <- eur[use]
+    }
+    exact
 }
 # For metadata joins, use the original release instead of the renamed file stem.
 flt_gwas_metadata_key <- function(group, id) {

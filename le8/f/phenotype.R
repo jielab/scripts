@@ -54,7 +54,7 @@ if (pattern=="-") {
 write.csv(data.frame(trait,source_icd,source_ref,pattern),file.path(args[3],"endpoint_source.csv"),row.names=FALSE)
 keep <- unique(c(vars.le8,"age","sex","tdi",paste0("PC",1:10),"ethnic.c","center","batch",
    "alcohol.c","alcohol_status","alcohol_days","alcohol_units","smoke.c","group","dm.baseline",
-   "bmi","sbp","dbp","hba1c_ngsp","nonhdl","sleep_duration","pa_mins","drug.dm"))
+   "bmi","bb_LDL","sbp","dbp","hba1c_ngsp","nonhdl","sleep_duration","pa_mins","drug.dm"))
 if(args[6]=="rebuild") {
     raw <- grep("^(fod_(srd|ref|icd10|gp|icd9)_(dm|t2dm|cvd_htn)$|drug[.]big3|p?(6153|6177)_i0|[sd]bp_.*_i0)",names(d),value=TRUE)
     selected <- trimws(strsplit(Sys.getenv("LE8_BASELINE_MED_COLUMNS",""),",",fixed=TRUE)[[1]])

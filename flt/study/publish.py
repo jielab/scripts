@@ -3,6 +3,8 @@ import os,sys,json,subprocess,shutil,tempfile,zipfile,datetime,argparse,fcntl
 from pathlib import Path
 import pandas as pd
 import numpy as np
+sys.path.insert(1,str(Path(__file__).resolve().parents[1]/'f'))
+from preparations import table_one, label as display_label
 here=Path(__file__).resolve().parent
 code=here.parent
 def read(p):return json.loads(p.read_text())
@@ -47,14 +49,8 @@ def workbook(pub):
     from analysis import I,D,X
     r=pub/'Results';res=lambda k:pd.read_csv(r/(k+'.csv'))
     d=I('D33').set_index('contrast')
-    main=[]
-    for k in ['coffee','tea','common']:
-        z={'Preference':k.title()}
-        for term in ['EA','Cog','NonCog','NonCog_minus_Cog']:
-            row=d.loc[k+'_'+term]
-            z[term]=f'{row.estimate:.3f} ({row.lower:.3f}, {row.upper:.3f})'
-            if term=='NonCog_minus_Cog':z['Holm P']=row.p_holm_all
-        main.append(z)
+    main=table_one(I('rating_rg'),I('D12'))
+    main.to_csv(r/'Table1.csv',index=False)
     book=Workbook();book.remove(book.active)
     def tab(title,*frames):
         ws=book.create_sheet(title)
@@ -63,10 +59,10 @@ def workbook(pub):
         for frame in frames:
             if ws.max_row>1:ws.append([])
             frame=frame.copy()
-            ws.append(list(frame.columns))
+            ws.append([display_label(c) for c in frame.columns])
             h=ws.max_row
             for row in frame.itertuples(index=False,name=None):
-                ws.append([None if pd.isna(x) else x for x in row])
+                ws.append([None if pd.isna(x) else display_label(x) for x in row])
             for row in ws.iter_rows(min_row=h,max_row=ws.max_row):
                 for c in row:
                     if c.data_type=='f':c.data_type='s'
@@ -123,10 +119,10 @@ def publish(pub,a):
     live=(base/'run.json').exists()
     status='current run' if live else 'explicit historical archive'
     rows=[('1a–c','LDSC',len(screen),182),('1d','Traits',len(X(12)),138),('2a','Years of education',len(pd.read_csv(r/'Years_as_outcome.csv').query("model=='YGB' and status=='ok'")) if (r/'Years_as_outcome.csv').exists() else 0,8),
-          ('2b','WebQ',len(pd.read_csv(r/'WebQ.csv')),6),('2c–d','Intake and diet',len(X(10))+len(X(11)),184),('2e–f, 3b–c','Genetic tests',len(I('D33')),24),
-          ('3a','LDSC',len(I('rating_rg')),18),('3a','HDL',int(hd),18),('4a–b','MR planned rows',len(X(3)),36),
-          ('4c–d, S6','PLACO+ scans',len(X(17)),6),('5a–b','Mapped genes',len(X(20)),None),('5c','Regional markers',len(X(23)),None),('5d','Allele coefficients',len(X(24)),16),
-          ('S1','LDSC across outcomes',len(I('D01')),910),('S2','Conditional fits',len(X(15)),18),('S3','Recall cells',len(I('D06')),12),('S4','Task comparisons',len(pd.read_csv(base/'derived/task_slopes.csv')),4),
+          ('2b','WebQ',len(pd.read_csv(r/'WebQ.csv')),6),('2c–d','Intake and diet',len(X(10))+len(X(11)),184),('3b–d','Genetic tests',len(I('D33')),24),
+          ('3a','LDSC',len(I('rating_rg')),18),('3a','HDL',int(hd),18),('4a–c','MR planned rows',len(X(3)),36),
+          ('4d','Schooling instruments',len(pd.read_csv(r/'Schooling_instruments.csv')),2),('5a, S6a','PLACO+ scans',len(X(17)),6),('5b, S6c','Mapped genes',len(X(20)),None),('5c','Regional markers',len(X(23)),None),('5d','Allele coefficients',len(X(24)),16),
+          ('S1','LDSC across outcomes',int(I('D01').rg.notna().sum()),182*I('D01').outcome.nunique()),('S2','Conditional fits',len(X(15)),18),('S3','Recall cells',len(I('D06')),12),('S4','Task comparisons',len(pd.read_csv(base/'derived/task_slopes.csv')),4),
           ('S5','Genotype associations',len(I('variants')),None),('S7','GTEx tests',len(X(27)),258)]
     if live:
         if not (I('behaviour').exposure.eq('edu').any() and I('variants').outcome.eq('edu').any()):
@@ -134,7 +130,7 @@ def publish(pub,a):
         l=I('MRlap')
         rows.append(('S16','MR estimable directions',int(X(3).Beta.notna().sum()),36))
         rows.append(('S16','MRlap estimable directions',sum(l.status=='ok'),36))
-        for k,v in read(base/'run.json')['smr'].items():rows.append(('5b',k+' SMR '+v,len(set(v.split())&{'eQTLGen','Whole_Blood','BrainMeta_Cortex'}),3))
+        for k,v in read(base/'run.json')['smr'].items():rows.append(('S6c',k+' SMR '+v,len(set(v.split())&{'eQTLGen','Whole_Blood','BrainMeta_Cortex'}),3))
     a0=pd.DataFrame(rows,columns=['Display','Analysis','Observed','Planned'])
     a0['Status']=np.where(a0.Planned.isna(),'count',np.where(a0.Observed.eq(a0.Planned),'ok','review'))
     a0.to_csv(r/'Coverage.csv',index=False)

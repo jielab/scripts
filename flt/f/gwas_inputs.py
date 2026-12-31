@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from provenance import RELEASE
+from gwas_files import resolve_gwas
 
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
@@ -24,12 +25,13 @@ def gwas_common(root, group, outcome_common="", exposure_common="", covariate_co
     return Path(override) if override else Path(root)/("main" if group in ("brain", "edu") else group)/"common"
 
 
-def gwas_path(root, group, trait, outcome_common="", exposure_common="", covariate_common=""):
+def gwas_path(root, group, trait, outcome_common="", exposure_common="", covariate_common="", *, required=False):
     if not all(ID.fullmatch(value) for value in (group, trait)):
         raise ValueError(f"Invalid GWAS group or ID: {group}/{trait}")
     if group == "edu":
         trait = RELEASE[trait]
-    return gwas_common(root, group, outcome_common, exposure_common, covariate_common)/trait/"gwas"/f"{trait}.gz"
+    directory = gwas_common(root, group, outcome_common, exposure_common, covariate_common)
+    return resolve_gwas(directory, trait, required=required)
 
 
 def select_ids(rows, selected, label, group=None):
@@ -74,7 +76,8 @@ def outcomes(env):
     for row in rows:
         if any((row[k].endswith("_clinical") or row[k] in {"depress","depression","stroke_i_raw"}) for k in ("id","release_id","cohort")):
             raise ValueError("Retired disease ID in selected outcome metadata")
-        gwas_path(root, "brain", row["id"], common)
+        if not ID.fullmatch(row["id"]):
+            raise ValueError(f"Invalid outcome ID: {row['id']}")
         row["release_id"] = row["release_id"] or row["id"]
         if not ID.fullmatch(row["release_id"]):
             raise ValueError(f"Invalid source release ID for {row['id']}: {row['release_id']}")
@@ -93,10 +96,12 @@ def outcomes(env):
         rows = [r for r in rows if r["panel"] == "primary"]
     if panel == "available" and not configured:
         deployed = gwas_common(root, "brain", common)
+        known = set(ids) | set(RELEASE.values())
+        known |= {i + ".EUR" for i in known if not i.endswith(".EUR")}
         unregistered = sorted(p.parent.parent.name for p in deployed.glob("*/gwas/*.gz")
                               if p.name == p.parent.parent.name + ".gz" and nonempty(p)
-                              and p.parent.parent.name not in RELEASE.values()
-                              and p.parent.parent.name not in ids and p.parent.parent.name not in {"depress","depression","stroke_i_raw"}
+                              and p.parent.parent.name not in known
+                              and p.parent.parent.name not in {"depress","depression","stroke_i_raw"}
                               and not p.parent.parent.name.endswith("_clinical"))
         if unregistered:
             raise ValueError("Supply --outcomes with metadata for deployed IDs: " + ", ".join(unregistered))
@@ -135,7 +140,7 @@ def check_component_rows(path):
 
 
 def inspect_gwas(root, group, trait, outcome_common="", exposure_common="", covariate_common=""):
-    path = gwas_path(root, group, trait, outcome_common, exposure_common, covariate_common)
+    path = gwas_path(root, group, trait, outcome_common, exposure_common, covariate_common, required=True)
     with gzip.open(path, "rt", encoding="utf-8-sig") as handle:
         header_line = handle.readline().rstrip("\r\n")
         first_line = handle.readline().rstrip("\r\n")
@@ -163,6 +168,6 @@ def inspect_gwas(root, group, trait, outcome_common="", exposure_common="", cova
     except ValueError:
         valid_n = False
     stat=path.stat()
-    return dict(group=group, id=trait, path=str(path.resolve()), build=build,
+    return dict(group=group, id=trait, file_id=path.parent.parent.name, path=str(path.resolve()), build=build,
                 first_N=first_n if valid_n else "", tabix=Path(str(path)+".tbi").is_file(),
                 size=stat.st_size,mtime_ns=stat.st_mtime_ns)

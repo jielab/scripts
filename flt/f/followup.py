@@ -160,8 +160,9 @@ def indexed_coloc(env, foods, outcome):
     root = Path(env["FLT_GWAS"])
     exposures = Path(env.get("FLT_EXPOSURE_COMMON", root/"flt/common"))
     outcomes = Path(env.get("FLT_OUTCOME_COMMON", root/"main/common"))
+    from gwas_files import resolve_gwas
     for folder, trait in [(outcomes, outcome)] + [(exposures, food) for food in foods]:
-        path = folder/trait/"gwas"/(trait+".gz")
+        path = resolve_gwas(folder, trait, required=False)
         if not path.is_file() or not any(Path(str(path)+ext).is_file() for ext in (".tbi",".csi")):
             return False
     return True

@@ -16,6 +16,8 @@ def draw(source,dest):
  x=fig.add_axes([0,0,1,1]);x.set_xlim(0,1500);x.set_ylim(1000,0);x.axis('off')
  navy='#142F43';ink='#30495F';muted='#53697B';coffee='#B24B2A';tea='#047970';line='#CAD6D8';orchid='#774F91'
  def txt(a,b,s,fs=14,c=navy,bold=False,ha='left',**kw):
+  import re
+  s=re.sub(r'\b(NonCog|Cog)\b(?! EA\b)',r'\1 EA',str(s))
   x.text(a,b,s,fontsize=fs,color=c,weight='bold' if bold else 'normal',ha=ha,va='center',**kw)
  def ln(a,b,c,d,col=line,lw=1,**kw):
   x.plot([a,c],[b,d],color=col,lw=lw,**kw)

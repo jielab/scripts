@@ -1,5 +1,9 @@
 """Small publication tables, compressed extended results and the sweet/edu transfer."""
 from pathlib import Path
+import sys
+sys.path.insert(1,str(Path(__file__).resolve().parents[1]/'f'))
+from preparations import table_one, label as display_label
+
 import csv, json, tarfile, zipfile
 import pandas as pd
 import numpy as np
@@ -14,7 +18,7 @@ ITEMS = F + ['G740','G741','G739','G857','G858','G856']
 FILES = {
     12:'GWAS samples',1:'Beverage screen',10:'Item contrasts',15:'Selection bounds',
     14:'Relative liking',34:'Paired GWAS summary',16:'LDSC and HDL',
-    13:'Cog and NonCog',17:'Component bounds',
+    13:'Cog EA and NonCog EA',17:'Component bounds',
     33:'Joint genetic tests',19:'MR diagnostics',20:'MRlap',
     2:'Paired ratings',29:'Exact ratings',31:'Joint rating tests'
 }
@@ -46,7 +50,7 @@ def sheet(book,name,d):
     for j,col in enumerate(d.columns,1):
         size=max(len(str(col))+4,max([len(str(z))+2 for z in d[col].iloc[:50] if isinstance(z,str)]+[15]))
         ws.column_dimensions[get_column_letter(j)].width=min(70,size)
-        c=WriteOnlyCell(ws,value=str(col))
+        c=WriteOnlyCell(ws,value=display_label(str(col)))
         c.fill=PatternFill('solid',fgColor='17374C')
         c.font=Font(bold=True,color='FFFFFF')
         c.alignment=Alignment(vertical='center')
@@ -55,6 +59,7 @@ def sheet(book,name,d):
     for row in d.itertuples(index=False,name=None):
         cells=[]
         for val in row:
+            val=display_label(val)
             if pd.isna(val):val=None
             if isinstance(val,str) and len(val)>32767:raise ValueError("Overlong field in "+name)
             if isinstance(val,str) and val.startswith('='):
@@ -74,39 +79,14 @@ def write_book(path,tables):
     finally:wb.close()
     if path.stat().st_size>=90_000_000:raise RuntimeError('Unexpected workbook size, check selection rules')
 
-def table1(src,out):
-    rg=data(src,1).query("outcome=='edu'").set_index('food')
-    size=data(src,12).set_index('id')
-    gap=data(src,10).set_index('contrast')
-    within=data(src,14).set_index('drink')
-    cog=data(src,13).set_index(['drink','contrast'])
-    def interval(b,l,u):
-        return f'{b:.3f} ({l:.3f} to {u:.3f})'.replace('-','−')
-    def rel(r):
-        return interval(r.estimate,r.lower,r.upper)
-    def values(drink,sw,un):
-        def item(k):
-            r=rg.loc[k]
-            return interval(r.rg,r.rg-1.96*r.rg_se,r.rg+1.96*r.rg_se)
-        return [item(sw),item(un),rel(gap.loc[drink]),rel(within.loc[drink]),rel(cog.loc[drink,'Cog']),
-                rel(cog.loc[drink,'NonCog']),rel(cog.loc[drink,'NonCog_minus_Cog'])]
-    comparisons=['EA and sweetened item','EA and unsweetened item','Difference between item correlations',
-                 'EA and relative liking','Cog and relative liking','NonCog and relative liking',
-                 'NonCog minus Cog']
-    main=pd.DataFrame({'Comparison':comparisons,
-          'Coffee, estimate (95% CI)':values('coffee','G740','G741'),
-          'Tea, estimate (95% CI)':values('tea','G857','G858'),
-          'Source':['D01','D01','D10','D14','D13','D13','D13']})
-    guide=pd.DataFrame([
-        ('EA','Educational attainment measured in years of schooling.'),
-        ('Relative liking','Within-person rating without sugar minus rating with sugar.'),
-        ('Item difference','Joint fit on common SNPs. Marginal SNP sets can differ.'),
-        ('Cog','Genetic component shared with measured cognitive performance.'),
-        ('NonCog','Residual genetic component of educational attainment.'),
-        ('Estimand','Marginal genetic correlations. No other GWAS is used as a covariate.'),
-        ('Confidence intervals','Nominal 95% intervals. Multiplicity results are in the supplement.')
-        ],columns=['Term','Definition'])
-    write_book(out/'Table1.xlsx',[('Genetic correlations',main),('GWAS sample sizes',size.reset_index()),('Reading guide',guide)])
+def table1(src,out,sw):
+    m = data(src,16)
+    parts = [m[(m.method=='ldsc') & (m.status=='ok')]]
+    for k in ('Cog','NonCog'):
+        a=pd.read_csv(sw/'genetics/components'/(k+'-pairs.csv'))
+        parts.append(a[(a.method=='ldsc') & (a.status=='ok') & (a.trait2==k)])
+    main=table_one(pd.concat(parts,ignore_index=True),data(src,12))
+    write_book(out/'Table1.xlsx',[('Genetic correlations',main)])
 
 def supplement(src,out):
     summary=[]

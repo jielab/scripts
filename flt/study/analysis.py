@@ -38,7 +38,7 @@ def interaction():
     return pd.DataFrame(dict(contrast=['coffee gap U minus gap S','tea gap U minus gap S','tea minus coffee gap U','tea minus coffee interaction'],estimate=y,se=se,lower=y-1.96*se,upper=y+1.96*se,p=p,holm4=holm(p),holm40=holm(np.r_[p,D('genetic_36').p])[:4]))
 def additional(out):
     interaction().to_csv(out/'Preparation_interactions.csv',index=False)
-    s=I('F2_S1_S2_screen');assert len(s)==s.food.nunique()==182
+    s=I('F2_S1_S2_screen');s.loc[s.food.eq('G853'),'food_label']='Sweet coffee house drinks';s.loc[s.food.eq('G745'),'food_label']='Corn flakes';assert len(s)==s.food.nunique()==182
     for k in ('rg','Cogldsc','NonCogldsc'):
         if not np.isfinite(s[k]).all():raise ValueError("Missing genetic correlations in "+k+" for "+str(s.loc[~np.isfinite(s[k]),"food"].tolist()))
         s[k+'_ascending']=s[k].rank(method='min',ascending=True)

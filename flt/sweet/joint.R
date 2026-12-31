@@ -57,7 +57,8 @@ if(!nzchar(target) && nzchar(dd)){
   stopifnot(file.exists(dd),Sys.getenv("SWEET_DISCOUNT_DIRECTION") %in% c("higher_impulsive","higher_patient"))
   ea<-file.path(cache,"brain-edu-ldsc.sumstats.gz")
   if(!file.exists(ea)) {
-    g<-fread(file.path(Sys.getenv("FLT_OUTCOME_COMMON",file.path(root,"main","common")),"edu","gwas","edu.gz"))
+    source(file.path(Sys.getenv("FLT_CODE"),"runtime.R"))
+    g <- fread(flt_gwas_file("brain","edu"))
     ea<-file.path(out,"EA.sumstats.gz");munge_data(g,"EA",ea,hm)
   }
   ids <- c(ids,"EA","Discount");paths<-c(paths,ea,dd)

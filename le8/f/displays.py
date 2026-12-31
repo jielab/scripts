@@ -21,7 +21,7 @@ def heat(ax,m,names=None):
                     color='white' if v>.745 else deep,fontsize=8.5,weight='bold' if v>.8 else 'normal')
 
 def comparison(six,contrasts,order,names,legacy=False):
-    v=six.pivot(index='Y',columns='id',values='AUC').reindex(index=order,columns=CODES)
+    v=six.pivot(index='Y',columns='id',values='AUC').reindex(index=order,columns=[k for k in CODES if k in set(six.id)])
     fig,(a,b)=plt.subplots(1,2,figsize=(11,max(4.1,.32*len(v)+2.2)),gridspec_kw={'width_ratios':[1.6,1]})
     fig.subplots_adjust(left=.20,right=.964,top=.83,bottom=.19,wspace=.12)
     heat(a,v,names)
@@ -36,8 +36,9 @@ def comparison(six,contrasts,order,names,legacy=False):
     a.set_title('a    Held-out AUC',loc='left',weight='bold',pad=10)
     b.set_title('b    M6 versus M3',loc='left',weight='bold',pad=10)
     fig.text(.03,.947,'How much discrimination comes from the components?',fontsize=15,weight='bold',color=deep)
-    fig.text(.03,.090,'      '.join(k+'   '+l for k,l in zip(CODES,LAB)),fontsize=8.7,color=deep,weight='bold')
+    fig.text(.03,.090,'      '.join(k+'   '+l for k,l in zip(CODES,LAB) if k in v.columns),fontsize=8.7,color=deep,weight='bold')
     text='C = covariates. G = disease PGS. Exploratory M4 adjusts each component for its own PGS before averaging. A dash indicates unavailable data.'
+    if 'M4' not in v.columns:text='C = covariates. G = disease-specific PGS.'
     if legacy:text='Archived runs. M4 needs refitting on individual data. C = covariates. G = disease PGS. New models are selected separately.'
     fig.text(.03,.039,text,fontsize=8.7,color=deep)
     return fig
@@ -82,8 +83,8 @@ def add(read,save,order,names,out):
     texts=[]
     six=read('six_models');contrast=read('six_contrasts')
     if len(six) and order:
-        save(comparison(six.query("measure=='AUC'"),contrast,order,names),'Fig1','Six models',
-             {'Six':six,'Paired':contrast,'Projection':read('mean_projection'),'ROC':read('six_ROC')})
+        save(comparison(six.query("measure=='AUC'"),contrast,order,names),'Fig1','Model comparisons',
+             {'Six':six,'Paired':contrast,**({'Projection':read('mean_projection')} if 'M4' in set(six.id) else {}),'ROC':read('six_ROC')})
         roi=read('six_ROC');cv=[k for k in CV if k in order] or order[:3]
         fig,ax=plt.subplots(1,len(cv),figsize=(4*len(cv),4.65),squeeze=False)
         fig.subplots_adjust(top=.84,bottom=.26,wspace=.29,left=.1 if len(cv)>1 else .18)
@@ -96,8 +97,9 @@ def add(read,save,order,names,out):
             a.legend(loc='lower right',fontsize=7,frameon=False)
             a.set_title(y,loc='left',weight='bold')
         fig.text(.06,.935,'Held-out ROC curves',weight='bold',fontsize=13)
-        for j in range(3):
-            fig.text(.04,.145-.045*j,'    /    '.join(k+'   '+s for k,s in zip(CODES[2*j:2*j+2],LAB[2*j:2*j+2])),fontsize=8)
+        labels=[k+'   '+s for k,s in zip(CODES,LAB) if k in set(roi.id)]
+        for j in range(0,len(labels),2):
+            fig.text(.04,.145-.045*(j//2),'    /    '.join(labels[j:j+2]),fontsize=8)
         save(fig,'Fig1_ROC','ROC curves',{'ROC':roi,'Six':six})
         v=six[six.id.eq('M6')&six.measure.eq('AUC')]
         texts+=['## Prespecified model comparisons',f'Adjusted selected model AUC > 0.80 in {sum(v.AUC>.8)}/{len(v)} diseases. Lower 95% bound > 0.80 in {sum(v.lower_above_080.astype(str).eq("True"))}/{len(v)}. Compare M6 against M3 to hold covariates and PGS constant.']

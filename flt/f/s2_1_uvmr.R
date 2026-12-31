@@ -64,7 +64,10 @@ brain_ids <- flt_panel()$id
 discover_traits <- function(dirs) {
   rbindlist(lapply(names(dirs), function(g) {
     ids <- sort(list.dirs(dirs[[g]], recursive = FALSE, full.names = FALSE))
-    files <- flt_gwas_file(g,ids)
+    # Register base IDs even when only a .EUR directory exists. Keep explicit
+    # suffixes available for callers, and count the selected logical IDs once.
+    ids <- unique(c(ids, sub("[.]EUR$", "", ids)))
+    files <- flt_gwas_file(g, ids, required = FALSE)
     keep <- file.exists(files)
     d <- data.table(group = rep(g, sum(keep)), id = ids[keep], file = files[keep])
     d[, key := if (.N) paste(group, id, sep = "/") else character()]

@@ -150,6 +150,10 @@ def analyze(o, y, out, tmp):
         winner,pred,adj=locked(d,u,pgs,o,out)
         expected=pred[adj]
         info.update(status="risk_complete",winner=winner)
+        import tails
+        import masked
+        masked.analyze(d,u,pred,adj,out,o.seed,o.horizon)
+        tails.clinical(d,u,pred,adj,out,o.seed)
         same_score(d,u,pred,winner,out)
         health_genetics_grid(d,u,pred,winner,out)
         restricted_auc(d,u,pred,winner,out,o.bootstrap,o.seed)
@@ -173,6 +177,7 @@ def analyze(o, y, out, tmp):
             info["interaction_tests"] = "sparse"
     if not continuous and not o.check_only:
         bridge={}
+        assays={}
         if sparse and o.explain != "off" and d.role.eq("fit").sum() >= 200:
             u=derive(d,basic,scores,pgs,y)
         for layer in o.biom:
@@ -190,13 +195,16 @@ def analyze(o, y, out, tmp):
                 # because a platform's optional input export failed.
                 panel = temp / "results"
                 try:
-                    info[layer] = explain(layer, d, u, expected, o, panel, temp, bridge)
+                    info[layer] = explain(layer, d, u, expected, o, panel, temp, bridge, assays)
                     panel.rename(out / layer)
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                     info[layer] = "failed_" + type(exc).__name__
                     info["status"] = "sparse_endpoint_platform_error" if sparse else "risk_complete_platform_error"
                     bridge.pop(layer,None)
+                    assays.pop(layer,None)
                     traceback.print_exc()
+        if not sparse:
+            tails.incremental(d,u,out,assays)
         if len(o.biom)==2:
             info["cross_platform"]=cross_platform(bridge,d,out)
         rows=[]
@@ -211,7 +219,9 @@ def analyze(o, y, out, tmp):
             failure=str(info.get(name,""))
             if failure.startswith(("failed_","missing_","insufficient_","degenerate_","recovery_only")):
                 print(f"{y} {name}: {failure}. Retaining all estimable results.",flush=True)
-    if o.check_only and not sparse:
+    if not o.component_pgs:
+        info["M4_status"]="not_requested"
+    elif o.check_only and not sparse:
         import six
         result=six.project(d,d.role.eq("fit").to_numpy(),out,o)
         info["M4_status"]="inputs_ok" if result is not None else "unavailable_component_pgs"
@@ -298,6 +308,14 @@ def aggregate(o, out):
             files.setdefault(f.name, []).append(df)
     for f, a in files.items():
         b = pd.concat(a, ignore_index=True)
+        if f.startswith("tail_") and "p" in b:
+            from metrics import bh
+            use=b.scope.eq("test") if "scope" in b else pd.Series(True,index=b.index)
+            if "mean_source" in b:use &= b.mean_source.eq("fit")
+            b["q_across_requested"]=float("nan")
+            b.loc[use,"q_across_requested"]=bh(pd.to_numeric(b.loc[use,"p"],errors="coerce"))
+            if "exact_p" in b:
+                b["exact_q"]=bh(pd.to_numeric(b.exact_p,errors="coerce"))
         if f=="pillar_pathways.csv":
             from pathway import padded
             n=int(pd.concat(files["pillar_tests.csv"]).total.astype(int).sum())
@@ -359,9 +377,13 @@ def aggregate(o, out):
         overview=overview.merge(ref,on=["Y","winner"],how="left",validate="1:1")
     overview.to_csv(out / "overview.csv", index=False)
     (out / "sources.json").write_text(json.dumps(sources, indent=2))
+    from tail_report import export
+    export(out,o.tables_only)
     if not o.tables_only:
         from submission import create
         create(out,out)
+        from tail_report import index
+        index(out)
     from cohort import write_traits
     write_traits(o.analysis_root, codes)
     o.trait_spec = r["options"]["trait_spec"]
@@ -375,7 +397,7 @@ if __name__ == "__main__":
         from cohort import find_file
         import six
         o.m4_definition=six.DEFINITION
-        o.m4_inputs=six.inputs(o,set(DEFAULT_TRAITS)|set(o.Y))
+        o.m4_inputs=six.inputs(o,set(DEFAULT_TRAITS)|set(o.Y)) if o.component_pgs else {}
         inp=find_file(o.data,"all")
         if not inp: raise FileNotFoundError(str(o.data/"Rdata/all.rds"))
         o.baseline_env={k:os.environ.get(k,"") for k in ("LE8_BASELINE_MED_COLUMNS","LE8_BASELINE_MAP","LE8_BASELINE_MED_FILE")}

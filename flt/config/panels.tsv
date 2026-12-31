@@ -6,7 +6,8 @@ edu	Educational attainment	education	continuous	primary		EA4	765283	edu	high		ed
 mdd	Major depressive disorder	depression	binary	primary	mdd						mdd_2025
 dementia	All-cause dementia	dementia	binary	primary	dementia						dementia_r13
 sleep	Sleep disorders	sleep	binary	primary	sleep						sleep_disorder_r13
-ad	Alzheimer disease	dementia	binary	extended							ad
+ad	Alzheimer disease	dementia	binary	extended	ad						ad
+asthma	Asthma	respiratory	binary	extended	asthma						asthma
 ces	Cardioembolic stroke (EUR)	cardioembolic	binary	extended							ces_eur
 stroke	Stroke (EUR)	stroke	binary	extended							stroke_eur
 svs	Small-vessel stroke (EUR)	small-vessel	binary	extended							svs_eur

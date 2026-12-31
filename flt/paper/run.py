@@ -143,7 +143,7 @@ def run(a,root,meta,paper,work):
         joint=pool.submit(genetic.genetic,sw,dest,a.joint_gwas)
         webq=pool.submit(sensitivity.exact,a.dir_output,dest,a.exact_ratings)
         tar=pool.submit(export.archive_sweet,sw,stage)
-        main=pool.submit(export.table1,dest,stage)
+        main=pool.submit(export.table1,dest,stage,sw)
         status=dict(gwas_adjustments=[],mvmr_used=False,joint=joint.result(),exact_ratings=webq.result())
         tar.result()
         main.result()
