@@ -172,7 +172,9 @@ def group_jobs(jobs, cores, node_slots):
     groups, owners = {}, {}
     for name, job in jobs.items():
         stage = job["stage"]
-        if stage.startswith("pair-") or stage in {"sweet-fit", "sweet-collect", "sweet-genetics"}:
+        if stage=="sweet-study":
+            key = "flt-nhb-" + job["env"]["FLT_STUDY_GRID"]
+        elif stage.startswith("pair-") or stage in {"sweet-fit", "sweet-collect", "sweet-genetics"}:
             key = "flt-followup-" + job["env"]["FLT_OUTCOME"]
         elif stage in {"sweet-clean", "complete"}:
             key = "flt-finish"

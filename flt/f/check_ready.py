@@ -129,6 +129,20 @@ def check(jobs, env):
                 print(f"[OPTIONAL] {key} not set. This full nominal panel will be omitted.")
 
     ygb = Path(env["FLT_YGB"])
+    if env.get('FLT_ARTICLE')=='1' and "prepare" in stages:
+        require([ygb/'rap/vip.tab.gz',ygb/'rap/diet.tab.gz'])
+        from provenance import selected_components
+        if set(selected_components(env) or {}) != {'Cog','NonCog'}:
+            errors.append("NHB requires eduYcog and eduNcog in main/common.")
+        if not errors:
+            import gzip
+            for file, columns in [('vip', ['p'+str(i)+'_i0' for i in [20116,1558,21001,23099,48,49]]),
+                                  ('diet',['p'+str(i)+'_i'+str(j) for i in [100370,100490] for j in range(5)])]:
+                with gzip.open(ygb/'rap'/(file+'.tab.gz'),'rt',encoding='utf-8-sig') as fh:
+                    actual=set(fh.readline().rstrip().replace('"','').split('\t'))
+                absent=sorted(set(['eid',*columns])-actual)
+                if absent:errors.append(file+'.tab.gz lacks fields: '+', '.join(absent))
+
     if "prepare" in stages and env.get("FLT_DESIGN", "integrated") == "integrated":
         require([ygb/"Rdata"/f"{name}.rds" for name in ("all", "icd10.code0", "icd10.date0", "diet.fudan")])
         from provenance import check_panel, prepared_tab

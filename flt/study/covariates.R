@@ -1,0 +1,10 @@
+a <- commandArgs(TRUE)
+stopifnot(length(a)==2L)
+d <- as.data.frame(readRDS(a[1]))
+cols <- c('eid','age','sex','center','edu.raw','edu')
+if (!all(cols %in% names(d))) stop('Missing in all.rds: ', paste(setdiff(cols,names(d)),collapse=', '))
+if (!is.numeric(d$edu)) stop('Expected educational years in numeric edu per phe/f/phe.R')
+d <- d[,intersect(c(cols,'age_edu','p845_i0','p20643_i0','p20644_i0','p20734_i0','p20735_i0','p20016_i0','p32229_i0','p32231_i0'),names(d)),drop=FALSE]
+d$eid <- as.character(d$eid)
+stopifnot(!anyNA(d$eid),!anyDuplicated(d$eid))
+write.table(d,a[2],sep='\t',row.names=FALSE,quote=FALSE,na='NA')

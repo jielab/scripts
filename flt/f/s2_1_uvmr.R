@@ -22,6 +22,12 @@ if (covariate_scan) {
   trait1 <- with(flt_adjust(),paste(group,id,sep="/"))
   trait2 <- paste0("brain/",setdiff(names(flt_labels),flt_adjust()$id))
 }
+if (phase=="article-mr") {
+  trait1 <- paste0("flt/",c("G741","G740","G738","G858","G857","G855"))
+  trait2 <- paste0("brain/",c("edu","eduYcog","eduNcog"))
+  instrument_cache_dir <- file.path(Sys.getenv("FLT_TMP"),"nhb-mr-instruments")
+  flt_root <- file.path(Sys.getenv("FLT_OUT"),"nhb","mr")
+}
 direction <- switch(phase, "covariate-mr" = "forward", "uvmr-forward" = "forward", "uvmr-reverse" = "reverse", "both")                 # "forward", "reverse", or "both"
 # forward = trait1 -> trait2; reverse = trait2 -> trait1.
 fdr_scope <- "family"               # "family": each trait2 separately; "direction": all pairs
@@ -191,6 +197,7 @@ load_trait_info <- function(traits) {
     if ("study_n" %in% names(design) && is.finite(as.numeric(design$study_n[i])))
       info[key==k,N:=as.numeric(design$study_n[i])]
   }
+  if (phase=="article-mr") info[group=="brain",type:="continuous"]
   info[type=="continuous", ':='(ncase=NA_real_,ncontrol=NA_real_,prevalence=NA_real_)]
   info[is.na(N) & is.finite(ncase) & is.finite(ncontrol), N := ncase + ncontrol]
   if (any(info$group == "covs" & info$source == "group default"))
@@ -873,6 +880,7 @@ main <- function() {
   }
   part <- if (direction == "forward") paste0("forward-", b$id) else direction
   outdir <- file.path(Sys.getenv("FLT_TMP"), "uvmr", Sys.getenv("FLT_PANEL"), part)
+  if (phase=="article-mr") outdir <- file.path(Sys.getenv("FLT_OUT"),"nhb","mr")
   if (covariate_scan) outdir <- file.path(flt_run("uvmr"), "covariates")
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   fwrite(pairs, file.path(outdir, "planned_pairs.csv"))

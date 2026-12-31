@@ -3,6 +3,15 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
+NHB education study (default, no income or physical activity adjustment)
+  ./flt.sh run --adjustments none --queue 38 --cores 20
+  ./flt.paper.sh run --queue 38 --cores 8
+The second command can be submitted after the first returns its LSF receipts.
+The new integrated edu study requires both component GWAS and uses HDL when available. It adds
+all preparation-specific HDL fits, joint conditioning, 36 planned MR tests,
+six PLACO+ scans and offline annotation. See study/Run_zh.md.
+For non-article work use a module or set FLT_ARTICLE=0.
+
 FLT: food-liking traits, cohort associations and genetic follow-up.
 
 Usage:
@@ -28,9 +37,9 @@ Modules:
 GWAS inputs:
   --dir-gwas-X DIR                 Exposure GWAS [DIR_GWAS/flt/common].
   --dir-gwas-Y DIR                 Outcome GWAS [DIR_GWAS/main/common].
-  --gwas-Y CSV                     Outcomes [anxiety,bald0,bmi,edu,mdd].
+  --gwas-Y CSV                     Outcomes [ad,asthma,dementia,edu,mdd].
   --dir-gwas-cov DIR               Covariate GWAS [DIR_GWAS/covs/common].
-  --gwas-cov CSV                   Covariates [income,physical_activity].
+  --gwas-cov CSV                   Covariates [none in the article run].
   --traits FILE                   X metadata TSV: gwas_id, name, item_raw, category.
                                   Default: item182 sheet in FLT_DICTIONARY.
   --outcomes FILE                 Y metadata TSV; replaces the default Y selection.
@@ -89,7 +98,7 @@ Options:
 
 Examples:
   ./flt.sh run --plan-only
-  ./flt.sh run --dir-gwas-X data/gwas/flt/common --dir-gwas-Y data/gwas/main/common --gwas-Y anxiety,bald0,bmi,edu,mdd --dir-gwas-cov data/gwas/covs/common --gwas-cov income,physical_activity
+  ./flt.sh run --dir-gwas-X data/gwas/flt/common --dir-gwas-Y data/gwas/main/common --gwas-Y ad,asthma,dementia,edu,mdd --adjustments none
   ./flt.sh run uvmr --gwas-Y anxiety,mdd --gwas-cov income,physical_activity --plan-only
   ./flt.sh run --queue 38 --cores 20
   ./flt.sh resume
@@ -98,4 +107,10 @@ HELP
 case "${1:-}" in
     ""|-h|--help|help) usage; exit 0 ;;
 esac
+if [[ "$1" == run && ( $# == 1 || "$2" == -* || "$2" == run ) ]]; then
+    export FLT_ARTICLE="${FLT_ARTICLE:-1}"
+    if [[ "$FLT_ARTICLE" == 1 && " $* " != *" --adjustments "* && " $* " != *" --adjustments="* && " $* " != *" --gwas-cov"* ]]; then
+        set -- "$@" --adjustments none
+    fi
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/f/entry.sh"

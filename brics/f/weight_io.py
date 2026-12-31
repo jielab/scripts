@@ -231,8 +231,8 @@ def write_scores(cfg,trait,dest,models):
                             n_gwas=int(round(float(info["n_gwas"]))),n_rule=info["rule"],
                             build="GRCh38",effect="A1=ALT38",input=src["channels"].get(panel,src["path"])))
     for entry in entries:
-        tag=entry["file"][:-3]
-        atomic_table(pd.DataFrame([entry]),dest/f"{tag}.csx.tsv")
+        # The public filename already ends in .csx.gz.
+        atomic_table(pd.DataFrame([entry]),(dest/entry["file"]).with_suffix(".tsv"))
 
 
 def visible(current,*,_publishing=False):
@@ -338,7 +338,14 @@ def install_scores(root, generation, trait, source):
                 for path in paths:copy_file(path,folder/path.name)
             for suffix in (".csx.gz",".csx.tsv"):
                 name=tag+suffix
-                copy_file(generation/name,folder/name)
+                src=generation/name
+                # Older verified generations stored the sidecar with a doubled suffix.
+                if suffix==".csx.tsv" and not os.path.lexists(src):
+                    legacy=tag+".csx.csx.tsv"
+                    recorded={e["name"] for e in receipt["exports"]}
+                    if legacy in recorded and name not in recorded:
+                        src=generation/legacy
+                copy_file(src,folder/name)
                 os.link(folder/name,tmp/"new"/name)
             atomic_table(manifest if tag==primary else own,folder/"manifest.tsv")
             exports=[dict(name=p.name,size=p.stat().st_size,mtime_ns=p.stat().st_mtime_ns)

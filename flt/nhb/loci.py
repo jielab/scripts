@@ -150,7 +150,7 @@ def analysis(a,df,work,out,paths):
         return {'status':'need_22006_22021_or_keep','tests':0}
     sample=sample.dropna(subset=['sex','age','center','gen_batch',*PC]).copy()
     if len(sample)<100:raise ValueError('Fewer than 100 people after sample QC')
-    rows=[]
+    rows=[];binary=[]
     for k,r in report.items():
         if k not in dosages:continue
         v=dosages.pop(k).reindex(sample.index)
@@ -164,6 +164,8 @@ def analysis(a,df,work,out,paths):
             valid=sample[k].where(sample[y].notna())
             if min(valid.sum(),2*valid.count()-valid.sum())<100:continue
             rows.append(dict(alt=r['alt'],**fit(sample,y,k,snp=True)))
+        if 'edu' in TARGETS:
+            binary.append(dict(alt=r['alt'],**fit(sample,'degree',k,snp=True)))
         if k=='rs1953558':
             tests=pd.DataFrame([dict(SNP=k,ref=r['ref'],alt=r['alt'],**genotype_test(sample,k,y))
                                 for y in ['completion','effort']])
@@ -174,6 +176,9 @@ def analysis(a,df,work,out,paths):
         # Five preselected variants and eight lead slots by ten outcomes.
         results=holm(pd.DataFrame(rows),family=(len(ANCHORS)+len(TRAITS))*len(TARGETS))
         results.to_csv(out/'variants.csv',index=False)
+        if binary:
+            alt=pd.concat([results[results.outcome!='edu'],pd.DataFrame(binary)],ignore_index=True)
+            holm(alt,family=(len(ANCHORS)+len(TRAITS))*len(TARGETS)).to_csv(out/'variants_degree.csv',index=False)
     return dict(status='ok' if len(rows) and q.status.eq('ok').all() and len(rows)==len(report)*len(TARGETS)
         and all(r['status']=='ok' for r in rows) else 'partial',tests=len(rows),sample=rule,
         n=len(sample),missing_leads=[k for k,r in leads.items() if not r],

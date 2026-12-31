@@ -12,7 +12,9 @@ FIELDS={'20643':'coffee_with','20644':'coffee_without','20734':'tea_with','20735
         '20016':'reasoning','32229':'completion','32231':'effort','22021':'kin','22006':'ancestry'}
 DRINKS=['coffee','tea']
 BEHAV=['reasoning','completion','effort']
-TARGETS=DRINKS+['coffee_with','coffee_without','tea_with','tea_without','degree']+BEHAV
+EDUCATION='edu' if os.getenv('FLT_TABLES_ONLY')=='1' else 'degree'
+if EDUCATION=='edu':COV.append('edu')
+TARGETS=DRINKS+['coffee_with','coffee_without','tea_with','tea_without',EDUCATION]+BEHAV
 def read_ids(p):
     d=pd.read_csv(p,sep='\t',dtype={'eid':str},keep_default_na=False,low_memory=False)
     if 'eid' not in d or d.eid.isin(['','NA']).any() or d.eid.duplicated().any():
@@ -76,6 +78,10 @@ def cohort(a,work,out,run_r):
         rows.append(dict(field=k,name=v,source=src.get(k,'absent'),valid=int(df[v].count())))
     pd.DataFrame(rows).to_csv(out/'fields.csv',index=False)
     for k in ('age','sex',*PC):df[k]=pd.to_numeric(df[k],errors='coerce')
+    if EDUCATION=='edu':
+        df['edu']=pd.to_numeric(df.edu,errors='raise')
+        if df.edu.nunique()<3 or not set(df.edu.dropna().unique())<={7,10,13,15,19,20}:
+            raise ValueError("Expected mapped YGB education years.")
     df['age2']=(df.age-55)**2
     if not df.sex.dropna().isin([0,1]).all():raise ValueError('Expected YGB binary sex codes')
     edu=df['edu.raw'].astype(str).str.replace(r'\.0$','',regex=True)
@@ -128,14 +134,16 @@ def fit(df,y,x,extra=(),snp=False,raw=False,mask=None):
     return dict(ans,beta=beta,se=s,lower=beta-1.959964*s,upper=beta+1.959964*s,
                 p=2*norm.sf(abs(beta/s)),status='ok')
 
-def behaviour(df,out):
+def behaviour(df,out,education=EDUCATION):
+    if education=='edu':
+        behaviour(df,out,'degree')  # Matched secondary model for the previous manuscript.
     rows=[]
     for d in DRINKS:
         # Same people for within-drink comparisons. Also report unrestricted models.
-        same=df[[d,'degree',*BEHAV]].notna().all(axis=1)
-        for x in ['degree',*BEHAV]:
+        same=df[[d,education,*BEHAV]].notna().all(axis=1)
+        for x in [education,*BEHAV]:
             rows.append(dict(model='available',**fit(df,d,x)))
-            others=[t for t in ['degree','reasoning'] if t!=x]
+            others=[t for t in [education,'reasoning'] if t!=x]
             rows.append(dict(model='conditional',**fit(df,d,x,others)))
             rows.append(dict(model='common_sample',**fit(df,d,x,others,mask=same)))
             rows.append(dict(model='general_liking',**fit(df,d+'_mean',x,others,mask=same)))
@@ -145,7 +153,7 @@ def behaviour(df,out):
     z=pd.DataFrame(rows)
     z['family']=np.where((z.model=='conditional') & z.exposure.isin(['completion','effort']),'follow_through_4','context_52')
     z=pd.concat([holm(f.copy()) for _,f in z.groupby('family')],ignore_index=True)
-    z.to_csv(out/'behaviour.csv',index=False)
+    z.to_csv(out/('behaviour.csv' if education==EDUCATION else 'behaviour_degree.csv'),index=False)
     for _,f in z[z.model.isin(['rating_points','preference_points'])].groupby(['exposure',z.outcome.str.split('_').str[0]]):
         if f.status.eq('ok').all():
             v=f.set_index('outcome').beta;d=next(t for t in DRINKS if t in v)

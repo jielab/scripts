@@ -67,7 +67,12 @@ run_placo <- function() {
   if (method == "PLACO" && abs(rho) > 0.1) warning("Non-negligible null-SNP Z correlation. 0.1 is a diagnostic flag, not an overlap test. ", "Check cohort overlap and consider method <- 'PLACO+'. Do not substitute LDSC rg for rho.")
 
   # 4. 分批PLACO检验；保留断点缓存及输入校验 ----------------------------
-  tested <- batch_pvalues(d, zmat, varz, rho, impl, prefix)
+  if (method=="PLACO+" && Sys.getenv("FLT_FAST_PLUS")=="1") {
+    source(file.path(Sys.getenv("FLT_CODE"),"../study/plus.R"),local=TRUE)
+    fast <- test_p(d$Z1,d$Z2,varz,rho)
+    tested <- list(pval=fast$p,signature=list(inputs_md5=unname(tools::md5sum(files))))
+    message("PLACO+ validation error: ",fast$error)
+  } else tested <- batch_pvalues(d, zmat, varz, rho, impl, prefix)
   pval <- tested$pval
   sig <- tested$signature
 
@@ -77,6 +82,10 @@ run_placo <- function() {
   d[, direction := fifelse(BETA1 * BETA2 > 0, "concordant", fifelse(BETA1 * BETA2 < 0, "discordant", "zero"))]
   d[, `:=`(trait1 = trait1, trait2 = trait2, method = method)]
   fwrite(d, paste0(prefix, "_all.tsv.gz"), sep = "\t")
+  if (Sys.getenv("FLT_FAST_PLUS")=="1") {
+    fwrite(d[,.(SNP,P=P_PLACO)],paste0(prefix,"_FUMA.txt.gz"),sep="\t")
+    fwrite(d[CHR1=="5" & POS1>=88000000 & POS1<=89010000,.(SNP,POS=POS1,EA,NEA,P1,P2,P_PLACO)],paste0(prefix,"_5q.tsv"),sep="\t")
+  }
   hits <- d[P_PLACO < p_cut][order(P_PLACO)]
   fwrite(hits, paste0(prefix, "_hits.tsv"), sep = "\t")
   n_concordant <- sum(hits$direction == "concordant")
@@ -186,6 +195,10 @@ harmonise_placo <- function(a, b, qc_add) {
   if (any(bad)) {
     message("Coordinate mismatch examples (verify the actual genome builds):")
     print(head(d[bad, .(SNP, CHR1, POS1, CHR2, POS2)], 5L))
+  }
+  if (Sys.getenv("FLT_FAST_PLUS")=="1") {
+    bad <- bad | is.na(d$CHR1) | is.na(d$CHR2) | !is.finite(d$POS1) | !is.finite(d$POS2) | d$POS1<=0
+    if(!any(is.finite(d$EAF1)) || !any(is.finite(d$EAF2))) stop("Need formatted EAF for both NHB scans")
   }
   d <- d[!bad]
   qc_add("pair", "matching_coordinates", nrow(d))

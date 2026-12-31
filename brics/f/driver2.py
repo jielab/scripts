@@ -573,11 +573,12 @@ def read_manifest_weights(root, trait, chromosomes, *, family=None, phi=None, fo
             raise ValueError(f"Posterior manifest points outside the expected model export: {pattern}; expected {folder}")
         model_dir=folder
         if "output_tag" in manifest:
-            # Each channel lives in the physical brics/ of its actual output tag.
+            # Each tag owns a gwas/<tag>.csx.raw catalog.
             from single_gwas import LABELS
             allowed={trait,trait+".ALL",*(trait+"."+label for label in LABELS)}
-            if (row.output_tag not in allowed or folder.name!="brics" or
-                folder.parent.name!="csx" or folder.parents[1].name not in allowed):
+            owner=folder.parents[1].name
+            if (row.output_tag not in allowed or owner not in allowed or
+                folder.parent.name!="gwas" or folder.name!=owner+".csx.raw"):
                 raise ValueError(f"{trait}: invalid weight destination {row.output_tag}")
             model_dir=folder.parents[2]/row.output_tag/"gwas"/(row.output_tag+".csx.raw")
             if model_dir.is_symlink() or not model_dir.is_dir():

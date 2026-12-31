@@ -117,6 +117,9 @@ def compute(a,tmp,out):
     st['complete']=st['complete'] and st['odor_genotypes']==['ok','ok']
     st['mode']='summary_only' if a.summary_only else 'individual'
     (out/'status.json').write_text(json.dumps(st,indent=2)+'\n')
+    if os.getenv('FLT_TABLES_ONLY')=='1':
+        if not st['complete']: raise RuntimeError('Incomplete YGB or six-trait results: '+str(st))
+        return
     import figures
     figures.render(a.source,out,a.dpi)
     from openpyxl.styles import Font,PatternFill,Alignment

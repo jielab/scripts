@@ -31,7 +31,15 @@ def args():
     parser.add_argument('--plan-only','--dry-run',action='store_true')
     parser.add_argument('--check-inputs',action='store_true')
     parser.add_argument('--worker',help=argparse.SUPPRESS)
+    parser.add_argument("--geno",type=Path)
+    parser.add_argument("--dpi",type=int,default=420)
+    parser.add_argument("--svg",action="store_true")
     a=parser.parse_args()
+    if a.action=="run":
+        if a.joint_gwas=="off":parser.error("The NHB run requires joint LDSC")
+        a.joint_gwas="required"
+    if a.geno:a.geno=a.geno.expanduser().resolve()
+    if not 90<=a.dpi<=900:parser.error("Use 90–900 dpi")
     if a.cores<1:parser.error('Use positive --cores')
     a.dir_output=a.dir_output.expanduser().resolve()
     return a
@@ -60,6 +68,9 @@ def submit(a,root,meta,paper):
     cmd=[sys.executable,str(Path(__file__).resolve()),a.action,'--dir-output',str(a.dir_output),
          '--worker',meta['run'],'--panel',meta['panel'],'--cores',str(a.cores),
          '--adjustments','none','--exact-ratings',a.exact_ratings,'--joint-gwas',a.joint_gwas]
+    cmd.extend(['--dpi',str(a.dpi)])
+    if a.svg:cmd.append('--svg')
+    if a.geno:cmd.extend(['--geno',str(a.geno)])
     if a.check_inputs:cmd.append('--check-inputs')
     body='#!/bin/bash\nset -euo pipefail\ncd '+shlex.quote(str(a.dir_output))+'\nexec '+shlex.join(cmd)+'\n'
     result=submit_attempt(opts,script=body,persist=lambda row:atomic_json(receipt,dict(row,generation=meta['run'])))
@@ -147,7 +158,7 @@ def run(a,root,meta,paper,work):
         print('[D35] Two exploratory paired contrasts written to Source_Data.zip')
     with ThreadPoolExecutor(max_workers=min(a.cores,3)) as pool:
         tasks=[pool.submit(export.supplement,dest,stage),pool.submit(export.zipped,dest,stage/'Source_Data.zip')]
-        if a.action!='tables':
+        if a.action=='review':
             if combined is None:
                 tasks.append(pool.submit(draw,dest,stage))
             else:
@@ -170,6 +181,7 @@ def main():
     if a.plan_only:
         print('FLT',a.action,'source',root,'destination',paper/'main','workers',a.cores,
               'mode','hpc' if hpc else 'local','joint-gwas',a.joint_gwas,'exact-ratings',a.exact_ratings)
+        if a.action=='run':print('NHB 5 + 7. Refit six-trait model, YGB years, behaviour and genotypes. Read current main/nhb only. Output paper/nhb.')
         print('GWAS adjustments = none. Verify → marginal LDSC contrasts / optional ratings / transfer → workbooks and graphic → publish')
         return
     meta=load(root/'active.json')
@@ -186,6 +198,12 @@ def main():
         with tempfile.TemporaryDirectory(prefix='.review-',dir=paper) as tmp:
             os.environ.update(MPLCONFIGDIR=tmp,OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',MKL_NUM_THREADS='1')
             run(a,root,meta,paper,Path(tmp))
+            if a.action=='run' and not a.check_inputs:
+                import subprocess
+                cmd=[sys.executable,str(HERE.parent/'study/publish.py'),'--dir-output',str(a.dir_output),'--dpi',str(a.dpi),'--cores',str(a.cores),'--generation',meta['run']]
+                if a.geno:cmd.extend(['--geno',str(a.geno)])
+                if a.svg:cmd.append('--svg')
+                subprocess.run(cmd,check=True)
 
 if __name__=='__main__':
     main()

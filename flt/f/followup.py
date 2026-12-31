@@ -50,6 +50,10 @@ def execute(stage,env):
         subprocess.run([*cmd,str(HERE/script),*map(str,args)],env=env,cwd=env["TMPDIR"],check=True)
     run=Path(env["FLT_OUT"])
     cache=Path(env["FLT_TMP"])/"sweet-observed"
+    if stage=="sweet-study":
+        subprocess.run([env["FLT_PYTHON"],str(HERE.parent/"study"/"compute.py")],
+                       env=env,cwd=env["TMPDIR"],check=True)
+        return
     if stage=="sweet-clean":
         if cache.is_dir():shutil.rmtree(cache)
         return
@@ -110,6 +114,9 @@ def execute(stage,env):
                 call("bounds.py",cdir/"Cog-pairs.csv",cdir/"NonCog-pairs.csv",dest/"component_bounds.csv")
                 call("joint.R",g/"education",env["FLT_GWAS"],ld,munged)
                 shutil.copyfile(g/"education/joint_rg.csv",g/"joint_rg.csv")
+            if env.get("FLT_ARTICLE")=="1":
+                subprocess.run([env["FLT_PYTHON"],str(HERE.parent/"study"/"compute.py")],
+                               env=dict(env,FLT_STUDY_GRID="joint"),cwd=env["TMPDIR"],check=True)
             if signature(paths) != before:
                 raise RuntimeError("Education GWAS changed while fitting components.")
             atomic_json(g/"component_status.json",dict(status="complete" if paths else "missing_component_GWAS",

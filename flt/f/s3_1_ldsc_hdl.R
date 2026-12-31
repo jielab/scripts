@@ -6,9 +6,9 @@ library(data.table)
 library(R.utils)
 library(GenomicSEM)
 Sys.setenv(VROOM_THREADS = "1")
-run_hdl_enabled <- Sys.getenv("FLT_RUN_HDL", "TRUE") != "FALSE"
+run_hdl_enabled <- Sys.getenv("FLT_RUN_HDL", "TRUE") != "FALSE" && flt_package_ready("HDL")
 methods <- if (run_hdl_enabled) c("ldsc", "hdl") else "ldsc"
-if (run_hdl_enabled) library(HDL) else message("[SKIP] HDL reference unavailable; LDSC remains enabled.")
+if (run_hdl_enabled) library(HDL) else message("[SKIP] HDL package or reference unavailable; LDSC remains enabled.")
 
 phase <- Sys.getenv("FLT_PHASE")
 
@@ -235,9 +235,10 @@ fit_pairs <- function(y=Sys.getenv("FLT_OUTCOME")) {
                         detail = conditionMessage(e)))
     result[, method := "ldsc"]
     result[, status := ifelse(is.finite(rg_p), "ok", "unavailable")]
-    if ((component && run_hdl_enabled) || (!component && is.finite(result$rg_p[1]) && result$rg_p[1]<.05)) {
+    mandatory <- Sys.getenv("FLT_ARTICLE")=="1" && y %in% c("edu","Cog","NonCog") && x %in% c("G738","G740","G741","G855","G857","G858")
+    if (mandatory || component || (!component && is.finite(result$rg_p[1]) && result$rg_p[1]<.05)) {
       h <- if (!run_hdl_enabled) data.table(trait1=x,trait2=y,rg=NA_real_,rg_p=NA_real_,
-           detail="HDL reference unavailable") else tryCatch(run_hdl(cached("flt", x, "hdl"), cached(group_for(y), y, "hdl"), x, y,
+           detail="HDL package or reference unavailable") else tryCatch(run_hdl(cached("flt", x, "hdl"), cached(group_for(y), y, "hdl"), x, y,
                     paste0(x, "-", y)), error = function(e) data.table(
                       trait1 = x, trait2 = y, rg = NA_real_, rg_p = NA_real_, detail = conditionMessage(e)))
       h[, `:=`(method = "hdl", status = ifelse(is.finite(rg_p), "ok", "unavailable"))]
@@ -249,7 +250,15 @@ fit_pairs <- function(y=Sys.getenv("FLT_OUTCOME")) {
   cpus <- if (.Platform$OS.type == "unix") flt_cores() else 1L
   fits <- parallel::mclapply(foods, one, mc.cores = cpus, mc.preschedule = TRUE)
   if (any(vapply(fits, inherits, logical(1), "try-error"))) stop("An LDSC worker failed")
-  fwrite(rbindlist(fits, fill = TRUE), file.path(root, paste0(y, "-pairs.csv")))
+  tab <- rbindlist(fits, fill = TRUE)
+  fwrite(tab, file.path(root, paste0(y, "-pairs.csv")))
+  if (Sys.getenv("FLT_ARTICLE")=="1" && y %in% c("edu","Cog","NonCog")) {
+    req <- tab[trait1 %in% c("G738","G740","G741","G855","G857","G858")]
+    if(nrow(req[method=="ldsc" & status=="ok" & is.finite(rg)])!=6L) {
+      print(req)
+      stop("NHB requires six valid LDSC estimates for ",y)
+    }
+  }
 }
 collect_pairs <- function() {
   results <- rbindlist(lapply(outcomes, function(y) fread(file.path(root, paste0(y, "-pairs.csv")))), fill = TRUE)

@@ -6,16 +6,19 @@ case "${1:-help}" in
     cat <<'HELP'
 FLT paper  |  Educational attainment and drinks
 
-  ./flt.paper.sh focus --figures-only --submit local        # Only read paper/main and paper/noncog
-  ./flt.paper.sh focus --geno /work/sph-huangj/data/gen/ygb/38/imp.LIFT --submit hpc --queue 38 --cores 8
+  ./flt.paper.sh run --dir-output /work/sph-huangj/analysis/flt_nhb --submit hpc --queue 38 --cores 8 --geno /work/sph-huangj/data/gen/ygb/38/imp --svg
+  ./flt.paper.sh figures --dir-output /work/sph-huangj/analysis/flt_nhb --svg
   ./flt.paper.sh highlights --dir-output /work/sph-huangj/analysis/flt
   ./flt.paper.sh run --adjustments none --joint-gwas required --queue 38 --cores 4
   ./flt.paper.sh review --exact-ratings required
   ./flt.paper.sh run --plan-only
 
+  run       Publication tables, YGB years, joint models, Figs 1-5, S1-7 and source data
+  figures   Redraw from this run's FLT_results.zip or --source ARCHIVE (no new analysis)
+  --geno DIR   GRCh38 YGB PGEN directory for the follow-up analysis
+  --dpi N      PNG resolution [420]    --svg    also write editable SVG
   highlights   Recheck an existing Source_Data.zip and draw into paper/review, no upstream rerun
-  run       Tables, transfer files and GWAS graphical abstract
-  review    Same focused package as run
+  review    Legacy summary export in paper/main only
   tables    Compact workbooks and aggregate archives only
   pooled    Original 5 + 9 pooled plots without the legacy workbook dump
 
@@ -29,6 +32,7 @@ FLT paper  |  Educational attainment and drinks
   --plan-only or --dry-run                  Show the plan without submitting
   --check-inputs                            Verify the aggregate inputs only
 
+  Outcomes come from main/. New flt.sh runs default to [ad,asthma,dementia,edu,mdd].
   For a NEW upstream study use ./flt.sh run --adjustments none.
   Existing explicit each, nhb, each,nhb, fig1..fig5 and supplement modes remain available.
   Do not request nhb if you only want the review package.
@@ -46,11 +50,11 @@ case "$1" in
         bash "$here/flt.paper.sh" "$stage" "$@"
     done
     exit 0;;
-  focus|run|review|tables|highlights|each|nhb|each,nhb) ;;
+  figures|focus|run|review|tables|highlights|each|nhb|each,nhb) ;;
   *) echo "Unknown paper action $1. See ./flt.paper.sh --help" >&2; exit 2;;
 esac
 # Portable review uses only the aggregate ZIP, with no cluster setup.
-if [[ "$1" != highlights && " $* " != *" --figures-only "* ]]; then
+if [[ "$1" != figures && "$1" != highlights && " $* " != *" --figures-only "* ]]; then
     if [[ -f "$FLT_SHARED/workflow_env.sh" ]]; then
         source "$FLT_SHARED/workflow_env.sh"
         workflow_select_submit "$@"
@@ -68,6 +72,7 @@ if ! command -v "$py" >/dev/null 2>&1; then py=python3; fi
 export R_DATATABLE_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 case "$1" in
+  figures) shift; exec "$py" "$here/study/publish.py" --redraw "$@" ;;
   focus) shift; exec "$py" "$here/nhb/run.py" "$@" ;;
   highlights) shift; exec "$py" "$here/paper/highlights.py" "$@" ;;
   each|nhb|each,nhb) exec "$py" "$here/article/publish.py" "$@" ;;

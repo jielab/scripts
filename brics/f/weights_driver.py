@@ -148,8 +148,16 @@ def worker(config,stage):
             for chrom in cfg["chromosomes"]:
                 lock.enter_context(file_lock(run/f"chr{chrom}.lock",exclusive=False))
         lock.enter_context(file_lock(run/(stage+".lock")))
-        if signature(cfg,t,s)!=cfg["input_signature"]:
-            raise ValueError(f"{t}: inputs changed after planning. Submit the weights workflow again.")
+        planned=cfg["input_signature"]
+        actual=signature(cfg,t,s)
+        if actual!=planned:
+            from weight_version import sidecar_upgrade
+            resume=os.environ.get("BRICS_PANEL_RESUME_DIR")
+            if not (stage=="publish" and resume and Path(resume).resolve()==run.resolve()
+                    and sidecar_upgrade(planned,actual)):
+                raise ValueError(f"{t}: inputs changed after planning. Submit the weights workflow again.")
+            # An in-flight panel job can finish with the corrected exporter.
+            cfg["input_signature"]=actual
         single=run/"single"
         if complete(run/"weights",cfg["input_signature"]):
             if stage!="publish":return

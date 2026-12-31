@@ -9,7 +9,10 @@ cran <- c("tidyverse", "data.table", "survival", "readxl", "ggrepel", "lubridate
 bioc <- c("limma", "impute")
 universe <- c("TwoSampleMR", "MVMR", "MRPRESSO")
 github <- c(MRlap="n-mounier/MRlap@660f026864f8bfbbad5a8206bdff7d58f5d5d05b", HDL = "zhenin/HDL/HDL", GenomicSEM = "GenomicSEM/GenomicSEM")
-if (Sys.getenv("FLT_RUN_HDL", "TRUE") == "FALSE") github <- github[names(github) != "HDL"]
+if (Sys.getenv("FLT_RUN_HDL", "TRUE") == "FALSE" || (check && !flt_package_ready("HDL"))) {
+    github <- github[names(github) != "HDL"]
+    message("[OPTIONAL] HDL is unavailable. LDSC remains enabled.")
+}
 required <- unique(c(cran, bioc, universe, names(github)))
 missing <- function(packages) packages[!vapply(packages, flt_package_ready, logical(1))]
 cat("R: ", R.home(), "\nLibraries: ", paste(.libPaths(), collapse = ":"), "\n", sep = "")

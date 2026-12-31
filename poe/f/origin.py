@@ -250,7 +250,6 @@ def phase(o, c):
         "--export",
         "bcf",
         "id-paste=iid",
-        "bgz=1",
     )
     if c == "X":
         run("bcftools", "+fixploidy", chip, "-Ob", "-o", tag, "--", "-f", "2")

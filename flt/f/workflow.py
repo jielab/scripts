@@ -113,6 +113,12 @@ def graph(entry, module, registry, cores, slots):
     if full:
         from followup import add_jobs
         add_jobs(add, outcome_ids, cohort_design, prep, inputs, cores)
+        if os.environ.get("FLT_ARTICLE")=="1" and "edu" in outcome_ids and cohort_design:
+            if "flt-sweet-genetics-edu" not in jobs:
+                raise ValueError("The article requires the full food manifest including G738 and G855")
+            for key in ("edu","eduYcog","eduNcog"):
+                add("sweet-study",variant=key,deps=[screen],env={"FLT_STUDY_GRID":key},
+                    cpus=min(cores,8),heavy=True)
         parents={dep for job in jobs.values() for dep in job["deps"]}
         add("complete",deps=[name for name in jobs if name not in parents])
     return jobs
@@ -135,7 +141,7 @@ def separate_brainmeta(groups):
     # SMR merge is serial. Do not hold a 40-slot allocation while waiting for it.
     name = "flt-brainmeta"
     for group in groups.values():
-        affected = [t for t in group["tasks"].values() if t["stage"] in {"pair-smr","pair-coloc"}]
+        affected = [t for t in group["tasks"].values() if t["stage"] in {"pair-smr","pair-coloc","sweet-study"}]
         if affected:
             group["deps"].append(name)
             for task in affected:
@@ -399,6 +405,9 @@ def run_stage(stage, env):
         if needed: raise RuntimeError("Required SMR resources unavailable on worker: " + "; ".join(needed))
         from brain_panel import bind
         bind(env)
+    if stage=="sweet-study" and env.get("FLT_BRAINMETA") and "BrainMeta_Cortex" in env["FLT_SMR_TISSUES"]:
+        from brain_panel import bind
+        bind(env)
     if stage == "references" or stage.startswith("pair-") or stage in PAPER:
         from publication_python import interpreter
         env["FLT_PYTHON"] = interpreter(env)
@@ -429,6 +438,9 @@ def run_stage(stage, env):
         return execute(stage, dict(env, FLT_PYTHON=interpreter(env)))
     if stage=="complete":
         from run_paths import complete
+        if env.get("FLT_ARTICLE")=="1":
+            from publication_python import interpreter
+            subprocess.run([interpreter(env),str(Path(env["FLT_CODE"]).parent/"study"/"verify.py")],check=True,env=env)
         return complete(env)
     if stage.startswith("pair-"):
         for key in ("OPC","AST"):
@@ -746,7 +758,7 @@ def main():
         if value:
             os.environ[key] = resolve_common(value, os.environ["DIR_GWAS"])
     for key, value, registry_file, default in (
-            ("FLT_GWAS_Y", args.gwas_y, args.outcomes, "anxiety,bald0,bmi,edu,mdd"),
+            ("FLT_GWAS_Y", args.gwas_y, args.outcomes, "ad,asthma,dementia,edu,mdd"),
             ("FLT_GWAS_COV", args.gwas_cov, args.adjustments, "income,physical_activity")):
         if value is not None:
             if not value.strip(): parser.error(f"{key} requires a nonempty CSV list")
@@ -787,6 +799,13 @@ def execute(args,parser):
     from publication_python import inspect
     if args.entry != "flt.paper.sh":
         env["FLT_RUN_HDL"] = "FALSE" if "hdl" in inspect(env) else "TRUE"
+    if args.entry=="flt.sh" and module=="run" and env.get("FLT_ARTICLE")=="1":
+        if "edu" not in {r["id"] for r in registry} or env.get("FLT_DESIGN")!="integrated":
+            env["FLT_ARTICLE"]="0"
+        else:
+            if not args.plan_only and "hdl" in inspect(env):
+                print("[OPTIONAL]",inspect(env)["hdl"],"Figure 3a will show LDSC only.")
+            print("[NHB] edu | LDSC + HDL sensitivity (6 × 3) | MR (36) | conditional LDSC | PLACO+ (6) | MAGMA + SMR + Catalog",flush=True)
     slots = args.cores if args.whole_node else None
     if args.whole_node:
         if os.environ["submit"] != "hpc" or args.queue not in {"33","38"}:

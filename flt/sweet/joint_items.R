@@ -7,6 +7,7 @@ ld <- paste0(sub("/$", "", args[2]), "/")
 inputs <- read.csv(file.path(out, "trait_manifest.csv"), stringsAsFactors = FALSE)
 ids <- if (length(args) == 3L && args[3] == "income") c("G738", "G855", "edu", "income") else c("G741", "G740", "G858", "G857", "edu")
 if (length(args) == 3L && args[3] == "six") ids <- c("G741","G740","G858","G857","Cog","NonCog")
+if (length(args)==3L && args[3]=="conditional") ids <- c("G741","G740","G738","G858","G857","G855","edu","Cog","NonCog")
 stopifnot(identical(inputs$trait, ids), all(file.exists(inputs$common_file)))
 fit <- GenomicSEM::ldsc(traits = inputs$common_file, trait.names = ids,
                         sample.prev = rep(NA_real_, length(ids)),
