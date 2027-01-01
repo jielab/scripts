@@ -891,14 +891,57 @@ def merge_inputs(files, directory, c):
     return files
 
 
+def checkpoint_id(path):
+    # A shared filesystem can have different device numbers on different nodes.
+    import stat
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode) or not st.st_size:
+        raise ValueError(f"Expected a nonempty checkpoint file: {path}")
+    return [path.name, st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def reusable(marker, outputs, inputs):
+    try:
+        saved = json.loads(marker.read_text())
+        if saved != [inputs, [checkpoint_id(p) for p in outputs]]:
+            return False
+        for path in outputs:
+            if path.suffix == ".bcf":
+                verify_bcf(path)
+    except (FileNotFoundError, ValueError):
+        return False
+    print(f"Resume: reuse {marker.stem}", flush=True)
+    return True
+
+
+@contextlib.contextmanager
+def checkpoint(marker, outputs, dependencies=()):
+    """Caller holds the chromosome lock. Only a committed receipt permits reuse."""
+    inputs = [checkpoint_id(p) for p in dependencies]
+    if reusable(marker, outputs, inputs):
+        yield False
+        return
+    marker.unlink(missing_ok=True)
+    for path in outputs:
+        path.unlink(missing_ok=True)
+    yield True
+    for path in outputs:
+        if path.suffix == ".bcf":
+            verify_bcf(path)
+    atomic_json(marker, [inputs, [checkpoint_id(p) for p in outputs]])
+
+
 def merge_regions(cmds, path, chrom, length, threads, raw, seg, level, max_workers=8, positions=None):
     """Split on POS only. Keep all alleles at a boundary in one shard."""
     workers = min(8, max_workers, threads // 3)
     if workers < 2 or cmds[0][1] != "merge" or not length:
         writer_threads = max(1, threads - len(cmds) - (max(0,(threads - 2)//3) if len(cmds) > 1 else 0))
-        pipe(cmds, lambda stream: quality.annotate(stream, path, raw, seg, level,
-                                                   writer_threads, 1, 2**31 - 1))
-        return [Path(str(path) + ".info.tsv.gz")]
+        table = Path(str(path) + ".info.tsv.gz")
+        with checkpoint(path.with_suffix(".serial.json"), [path, table]) as build:
+            if build:
+                pipe(cmds, lambda stream: quality.annotate(stream, path, raw, seg, level,
+                                                           writer_threads, 1, 2**31 - 1))
+        return [table]
     if positions and positions.is_file():
         # Balance by retained site count, keeping POS-based ownership of indels.
         from array import array
@@ -914,19 +957,26 @@ def merge_regions(cmds, path, chrom, length, threads, raw, seg, level, max_worke
     else:
         width = (length + workers * 4 - 1) // (workers * 4)
         spans = [(a, min(length, a+width-1)) for a in range(1, length+1, width)]
+    parts = [path.with_suffix(f".{start}-{end}.bcf") for start, end in spans]
+    tables = [Path(str(p) + ".info.tsv.gz") for p in parts]
+    marker = path.with_suffix(".concat.json")
+    if reusable(marker, [path, *tables], []):
+        return tables
+    marker.unlink(missing_ok=True)
     # Report completion as workers finish, but concatenate in genomic order.
     started = time.monotonic()
     def one(span):
         start, end = span
         region = f"{chrom}:{start}-{end}"
-        dest = path.with_suffix(f".{start}.bcf")
+        dest = path.with_suffix(f".{start}-{end}.bcf")
         local = [list(cmd) for cmd in cmds]
         local[0].extend(["--regions-overlap", "0", "-r", region])
         # Compression shares the per-pipeline CPU budget.
         local[0][local[0].index("--threads")+1] = "0"
         writers = max(1, threads // workers - len(local))
-        pipe(local, lambda stream: quality.annotate(stream, dest, raw, seg, level, writers, start, end))
-        verify_bcf(dest)
+        with checkpoint(dest.with_suffix(".json"), [dest, Path(str(dest) + ".info.tsv.gz")]) as build:
+            if build:
+                pipe(local, lambda stream: quality.annotate(stream, dest, raw, seg, level, writers, start, end))
         return dest
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = {pool.submit(one, span): span for span in spans}
@@ -935,12 +985,13 @@ def merge_regions(cmds, path, chrom, length, threads, raw, seg, level, max_worke
             start, end = pending[future]
             print(f"merged {chrom}:{start}-{end} ({i}/{len(spans)}, "
                   f"{time.monotonic()-started:.0f}s elapsed)", flush=True)
-        parts = [f.result() for f in pending]
+    path.unlink(missing_ok=True)
     run("bcftools", "concat", "--naive", "-o", path, *parts)
     verify_bcf(path)
+    atomic_json(marker, [[], [checkpoint_id(p) for p in [path, *tables]]])
     for part_path in parts:
         part_path.unlink()
-    return [Path(str(p) + ".info.tsv.gz") for p in parts]
+    return tables
 
 
 def merge_segment(plan, c, seg, files, directory, order, iids, ordered, target):
@@ -1015,6 +1066,47 @@ def check_release_site(fields, chrom, sequence):
         raise ValueError(f"{chrom}:{pos}: released REF {ref} disagrees with GRCh38 FASTA")
 
 
+def assemble(plan, c, segs, order, iids, padding, ordered, batch_names, work, bcf, table):
+    parts, tables = [], []
+    for seg in segs:
+        items = [item for item in c["tasks"] if item[0] == seg]
+        files = [plan / seg / item[1] / "result.bcf" for item in items]
+        merge_dir = work / (seg + ".merge")
+        if merge_dir.exists():
+            shutil.rmtree(merge_dir)
+        merge_dir.mkdir()
+        if padding:
+            # An indexed, zero-record BCF supplies only sample columns. bcftools
+            # merge fills absent calls with missing values at every site.
+            empty = merge_dir / "missing.bcf"
+            with pysam.VariantFile(files[0]) as template:
+                header = pysam.VariantHeader()
+                for contig in template.header.contigs:
+                    header.contigs.add(contig, length=template.header.contigs[contig].length)
+                for sid in padding:
+                    header.add_sample(sid)
+                with pysam.VariantFile(str(empty), "wb", header=header):
+                    pass
+            run("bcftools", "index", empty)
+            files.append(empty)
+        files = merge_inputs(files, merge_dir, c)
+        path = work / (seg + ".bcf")
+        tables.extend(merge_segment(plan, c, seg, files, merge_dir, order, iids, ordered, path))
+        shutil.rmtree(merge_dir)
+        parts.append(path)
+    # This temporary cross-check is never published. The canonical values go into PVAR.
+    with gzip.open(table, "wb", compresslevel=1) as dest:
+        dest.write(("#CHROM\tPOS\tID\tREF\tALT\tINFO\tAF\tNHAP\t" +
+                    "\t".join("IMP5_" + b for b in batch_names) + "\n").encode())
+        for shard in tables:
+            with gzip.open(shard, "rb") as source:
+                shutil.copyfileobj(source, dest)
+    if len(parts) > 1:
+        run("bcftools", "concat", "--naive", "-o", bcf, *parts)
+    else:
+        os.link(parts[0], bcf)
+
+
 def finalize(plan, c, name, out):
     # Verify the entire chromosome before opening a merge or writing any output.
     for seg, batch, _ in c["tasks"]:
@@ -1083,78 +1175,58 @@ def finalize(plan, c, name, out):
         print("BCF_SAMPLE", "PSAM_ROW", "SOURCE_PSAM_ROW", sep="\t", file=f)
         for j, (sid, internal) in enumerate(zip(iids, order, strict=True), 1):
             print(sid, j, int(internal[1:]), sep="\t", file=f)
-    parts, tables = [], []
     batch_names = quality.labels(c, segs[0])
     if any(quality.labels(c, seg) != batch_names for seg in segs):
         raise ValueError(f"{name}: PAR segments have different sample partitions")
-    for seg in segs:
-        items = [item for item in c["tasks"] if item[0] == seg]
-        files = [plan / seg / item[1] / "result.bcf" for item in items]
-        merge_dir = out / (seg + ".merge")
-        merge_dir.mkdir()
-        if padding:
-            # An indexed, zero-record BCF supplies only sample columns. bcftools
-            # merge fills absent calls with missing values at every site.
-            empty = merge_dir / "missing.bcf"
-            with pysam.VariantFile(files[0]) as template:
-                header = pysam.VariantHeader()
-                for contig in template.header.contigs:
-                    header.contigs.add(contig, length=template.header.contigs[contig].length)
-                for sid in padding:
-                    header.add_sample(sid)
-                with pysam.VariantFile(str(empty), "wb", header=header):
-                    pass
-            run("bcftools", "index", empty)
-            files.append(empty)
-        files = merge_inputs(files, merge_dir, c)
-        path = out / (seg + ".bcf")
-        tables.extend(merge_segment(plan, c, seg, files, merge_dir, order, iids, ordered, path))
-        shutil.rmtree(merge_dir)
-        parts.append(path)
-    # This temporary cross-check is never published. The canonical values go into PVAR.
-    table = out / (name + ".info.tsv.gz")
-    with gzip.open(table, "wb", compresslevel=1) as dest:
-        dest.write(("#CHROM\tPOS\tID\tREF\tALT\tINFO\tAF\tNHAP\t" +
-                    "\t".join("IMP5_" + b for b in batch_names) + "\n").encode())
-        for shard in tables:
-            with gzip.open(shard, "rb") as source:
-                shutil.copyfileobj(source, dest)
-            shard.unlink()
+    cache = out.parent
+    work = cache / "segments"
     bcf = out / (name + ".bcf")
-    if len(parts) > 1:
-        run("bcftools", "concat", "--naive", "-o", bcf, *parts)
-        for f in parts:
-            f.unlink()
-    elif parts[0] != bcf:
-        parts[0].replace(bcf)
+    table = out / (name + ".info.tsv.gz")
+    with checkpoint(cache / "concat.json", [bcf, table]) as build:
+        if build:
+            work.mkdir(exist_ok=True)
+            assemble(plan, c, segs, order, iids, padding, ordered, batch_names, work, bcf, table)
+    if work.exists():
+        shutil.rmtree(work)
     expected = sum(json.loads((quality.prepared_dir(plan, c, s) / "qc.json").read_text())["retained_panel"]
                    for s in segs)
-    if index(bcf, c["threads"]) != expected:
-        raise ValueError("Merged sample batches have different sites")
-    run(
-        "plink2",
-        "--bcf",
-        bcf,
-        "dosage=HDS",
-        "--psam",
-        out / "merge.psam",
-        "--split-par",
-        "b38",
-        "--dosage-erase-threshold",
-        "0",
-        "--make-pgen", "pvar-cols=xheader,info",
-        "--out",
-        out / name,
-        *plink_options(c),
-    )
+    csi = Path(str(bcf) + ".csi")
+    with checkpoint(cache / "index.json", [csi], [bcf]) as build:
+        if build and index(bcf, c["threads"]) != expected:
+            raise ValueError("Merged sample batches have different sites")
     prefix = out / name
-    with open(str(prefix) + ".psam") as f:
-        header = (
-            next(line for line in f if not line.startswith("##")).lstrip("#").split()
-        )
-        actual = [line.split()[header.index("IID")] for line in f]
-    if actual != iids:
-        raise ValueError("Changed PLINK sample order")
+    # Preserve raw sample IDs and PVAR across interruptions in the final QC pass.
+    raw_psam, raw_pvar = cache / "raw.psam", cache / "raw.pvar"
+    converted = [prefix.with_suffix(".pgen"), raw_psam, raw_pvar]
+    with checkpoint(cache / "plink.json", converted, [bcf, csi]) as build:
+        if build:
+            for ext in (".psam", ".pvar", ".pgen.pgi"):
+                prefix.with_suffix(ext).unlink(missing_ok=True)
+            run(
+                "plink2",
+                "--bcf",
+                bcf,
+                "dosage=HDS",
+                "--psam",
+                out / "merge.psam",
+                "--split-par",
+                "b38",
+                "--dosage-erase-threshold",
+                "0",
+                "--make-pgen", "pvar-cols=xheader,info",
+                "--out",
+                out / name,
+                *plink_options(c),
+            )
+            with open(str(prefix) + ".psam") as f:
+                header = (
+                    next(line for line in f if not line.startswith("##")).lstrip("#").split()
+                )
+                actual = [line.split()[header.index("IID")] for line in f]
+            if actual != iids:
+                raise ValueError("Changed PLINK sample order")
+            prefix.with_suffix(".psam").replace(raw_psam)
+            prefix.with_suffix(".pvar").replace(raw_pvar)
     shutil.copyfile(sample_path, str(prefix) + ".psam")
     # write_order writes the exact projected BCF allele pair into the ID.
     # Compare it to PLINK's PVAR and check REF against GRCh38 in this same pass.
@@ -1163,7 +1235,7 @@ def finalize(plan, c, name, out):
     sequence = Reference(c["fasta"]).sequence(chrom)
     count = 0
     with (
-        Path(str(prefix) + ".pvar").open() as src,
+        raw_pvar.open() as src,
         (out / "clean.pvar").open("w") as dst,
         gzip.open(table, "rt") as scores,
     ):
@@ -1548,11 +1620,47 @@ def finish_chromosome(plan, c, *, required):
         publish(plan, c, name)
 
 
+def finalize_identity(plan, c, name):
+    paths = [plan / "cohort.psam", plan / "release.psam"]
+    if c["sample_counts"]["redacted"]:
+        paths.extend([plan / "source.psam", Path(c["source"]) / (name + ".psam")])
+    for seg in c["segments"]:
+        folder = quality.prepared_dir(plan, c, seg)
+        paths.append(folder / "qc.json")
+        positions = folder / "grch38.u32"
+        if positions.exists():
+            paths.append(positions)
+    for seg, batch, _ in c["tasks"]:
+        paths.extend(plan / seg / batch / f for f in
+                     ("qc.json", "result.bcf", "result.bcf.csi", quality.SCORES))
+    return hashlib.sha256(json.dumps([c, [stamp(p) for p in paths]],
+                                     sort_keys=True).encode()).hexdigest()
+
+
+def resume_finalize(plan, c, name, dst):
+    # No checkpoint is a published result. A single rename still commits all QC.
+    root = plan / ("." + name + ".finalize")
+    root.mkdir(mode=0o700, exist_ok=True)
+    identity = finalize_identity(plan, c, name)
+    cache = root / identity
+    cache.mkdir(mode=0o700, exist_ok=True)
+    staged = cache / "stage"
+    staged.mkdir(exist_ok=True)
+    finalize(plan, c, name, staged)
+    if identity != finalize_identity(plan, c, name):
+        raise RuntimeError(f"{name}: inputs changed during finalization")
+    staged.rename(dst)
+    shutil.rmtree(cache)
+    print(f"Completed {dst}", flush=True)
+
+
 def run_stage(plan, c, item, dst, fn):
     with lock(str(dst) + ".lock"):
         if fn is prepare and prepared(plan, c, item):
             return
         if not (dst / "qc.json").exists():
+            if fn is finalize:
+                return resume_finalize(plan, c, item, dst)
             with tempfile.TemporaryDirectory(
                 prefix=dst.name + ".", dir=dst.parent
             ) as tmp:

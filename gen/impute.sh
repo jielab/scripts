@@ -30,6 +30,9 @@ Stages:
             The last task to finish merges and publishes after all batches pass.
             Rerun with the same paths to submit only missing indices. If only the
             merge failed, run retries the merge alone. Completed releases skip.
+            With the same inputs and settings, retry reuses verified region pairs
+            (BCF and INFO), concatenation, CSI and PLINK conversion. An interrupted
+            step restarts from its beginning. Keep .chr*.finalize/ in the work tree.
   status    Show PREPARE, IMPUTE, MERGE, BATCH_ROWS and N_BATCHES.
             Specify the original --dir-work if it was customized.
             --dir-out checks the configured output path.

@@ -107,6 +107,10 @@ def paired_modules(opts,sub,idx,u,x,names,obs,disc,test,p,labels,h1,h2,basic,
                 row.update(raw_moment=mats[0][:,j].mean(),clean_moment=mats[1][:,j].mean(),
                            delta_signed=b[j],se=se[j],p=pv[j])
     save()
+    if getattr(opts,'extended',False):
+        import genetic_gain
+        genetic_gain.compute(ok,raw,clean,obs,names,{v:j for j,v in enumerate(names)},scores,
+                             test,sub,expected,out)
     members=[];panels={}
     def freeze(mode,arr,ranker,signature,limit):
         selected=np.argsort(-ranker,kind='stable')[:limit]

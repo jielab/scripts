@@ -347,7 +347,7 @@ def prepare(opt, y, output, tmp):
     return d, basics, scores, pgs
 
 
-def load_biom(root, layer, d, tmp,coverage=False):
+def load_biom(root, layer, d, tmp,coverage=False,proxy=False):
     raw = find_file(root, layer + ".raw")
     path = raw or find_file(root, layer)
     if not path:
@@ -366,6 +366,9 @@ def load_biom(root, layer, d, tmp,coverage=False):
         x = tb.to_numpy(dtype=np.float32)
     if ids.has_duplicates or ids.isna().any() or len(names) != len(set(names)):
         raise ValueError("Duplicate or missing assay ID")
+    if proxy:
+        ix=ids.get_indexer(d.eid); ok=ix>=0
+        return np.flatnonzero(ok), np.asarray(x[ix[ok]],np.float32), names, path.name
     bad = {v for v in names if v.lower() in {"eid","iid","fid","event","control","case","time","age","sex","tdi","center","batch","group","date_attend","target"}
            or v.lower().endswith((".pts",".pgs",".t2e",".yt2e")) or v.startswith(("cnt_","fod_","date_"))}
     # Distinguish NMR variables from clinical measurements sharing names.

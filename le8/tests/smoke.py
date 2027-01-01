@@ -31,6 +31,10 @@ def write_data(base,n=5000):
     d["alcohol.c"]=rng.choice(["never","previous","current"],n)
     d["smoke.c"]=np.where(pts[:,2]==0,"current","never")
     d["alcohol_days"]=rng.integers(1,7,n); d["alcohol_units"]=rng.integers(1,4,n)
+    for j in range(6):
+        d["bb_X"+str(j)]=10+4*x[:,j]+rng.normal(size=n)
+        d["bc_X"+str(j)]=10+4*x[:,j]+rng.normal(size=n)
+    d["bb_HBA1C"]=x[:,6]*65; d["bb_TC"]=x[:,5]*9
     d["bmi"]=21+23*x[:,4]; d["sbp"]=110+45*x[:,7]; d["sleep_duration"]=8-4*x[:,3]
     d["bb_LDL"]=2+2*x[:,5]; d["dbp"]=60+35*x[:,7]
     d["nonhdl"]=120+80*x[:,5]; d["hba1c_ngsp"]=5+3*x[:,6]
@@ -74,10 +78,11 @@ def call(*args,ok=True):
 
 def main(base,full=False):
     write_data(base)
+    (base/'data/prot.raw.tsv').unlink()
     tasks=json.loads(call("run","--plan-only","--submit","hpc"))
     assert tasks["jobs"]==list(SPEC) and len(SPEC)==18 and "ldl" not in SPEC
     assert tasks["backend"]=="LSF" and tasks["cores"]==24 and tasks["queue"]=="38"
-    assert tasks["explain"]=="always" and tasks["biom"]==["prot","met"]
+    assert tasks["explain"]=="always" and tasks["biom"]==["met"] and tasks["protein_source"]=="off"
     assert json.loads(call("run","--plan-only","--explain","auto"))["explain"]=="always"
     call("run","--traits","cvd_cad,cvd_cad","--plan-only",ok=False)
     out=base/"results"
@@ -90,67 +95,42 @@ def main(base,full=False):
         assert pd.read_csv(out/"checks"/k/"partitions.csv").female_fraction.eq(sex).all()
     subset=",".join(SPEC) if full else "cvd_cad,edu,height"
     print(call("run","--traits",subset,*opts),flush=True)
-    previous=out/"paper"/"distal"
-    previous.mkdir(exist_ok=True,parents=True)
-    (previous/'run.json').write_text(json.dumps(dict(project='le8',unit='paper')))
-    (previous.parent/'manual.txt').write_text('keep')
-    call("paper","--traits",subset,"--analysis-root",out,"--submit","local")
-    assert not previous.exists() and (previous.parent/'manual.txt').read_text()=='keep'
-    assert (out/'paper/Tables.xlsx').is_file() and (out/'paper/Fig1.out.xlsx').is_file()
-    a=out/"main"/"cvd_cad"
-    v=pd.read_csv(a/"primary.csv").iloc[0]
-    assert v.pgs=="cvd_cad.pgs" and max(v.tune_AUC,v.test_AUC)<.80
-    audit=pd.read_csv(out/"paper/omics_status.csv")
-    expected={(y,k) for y in subset.split(",") if SPEC[y]["type"]=="incident" for k in ("prot","met")}
-    assert set(zip(audit.Y,audit.platform))==expected and len(audit)==len(expected)
-    assert audit.module_recovery.all() and audit.outcome_paths.all(), audit
-    assert audit.status.isin(["ok","ok_without_YSP"]).all(), audit
-    for y,k in expected:
-        assert (out/"main"/y/k/"group_paths.csv").is_file()
-    models=pd.read_csv(out/'paper/six_models.csv')
-    assert len(models)==5*len(subset.split(','))
-    assert set(models.id)=={'M1','M2','M3','M5','M6'}
-    assert models.model_status.eq('estimated').all()
-    assert not (out/'paper/mean_projection.csv').exists()
-    assert 'M4' not in pd.read_csv(out/'paper/six_ROC.csv').id.values
-    assert len(pd.read_csv(out/'paper/six_contrasts.csv'))==7*len(subset.split(','))
-    assert len(pd.read_csv(out/'paper/interaction_screen.csv'))==176*len(expected)//2
-    assert pd.read_csv(out/'paper/module_ablations.csv').p.min()<.05
-    assert not list(out.rglob("*.lock"))
-    print("PASS",len(audit),"disease/assay combinations, without an AUC restriction")
-    assert Path(pd.read_csv(a/"pgs_inputs.csv").iloc[0].path)==base/"gwas/main/common/cvd_cad/pgs/csx/cvd_cad.csx.pgs.gz"
-    assert pd.read_csv(a/"pgs_audit.csv").iloc[0].sd>.5
-    assert len(pd.read_csv(out/"paper/overview.csv"))==len(subset.split(","))
-    assert len(pd.read_csv(out/"paper/continuous_test.csv").Y.unique())==2
-    assert not (out/"main/height/risk_test.csv").exists()
-    for layer in ("prot","met"):
-        assert (a/layer/"group_paths.csv").is_file()
-        mem=pd.read_csv(a/layer/"module_members.csv")
-        assert {"YS","YSP","NS","YS_blind"}<=set(mem.panel)
-        assert not set(mem[mem.panel=="YS"].feature)&set(mem[mem.panel=="YSP"].feature)
-        assert not (a/layer/"inferred_proxy_test.csv").exists()
-    assert not (out/"main/edu/met").exists()
-    assert (a/"cross_platform.csv").is_file()
-    assert (out/"paper/index.html").is_file()
-    mask=pd.read_csv(out/"paper/tail_masked.csv")
-    assert set(mask.Y)=={k for k,l in expected}
-    assert (mask.n+mask.below_mean_n==mask.tail_n).all()
-    assert np.allclose((mask.risk/mask.population_risk).fillna(0),mask.vs_population.fillna(0))
-    assert mask[mask.mean_source!='fit'].q_across_requested.isna().all()
-    assert (mask[mask.measure=='LDL'].eligible_n>0).all()
-    assert not list(out.rglob("*.lock"))
-    assert set(pd.read_csv(a/"interaction_joint.csv").block)>= {"LE8_by_PGS","all_nonlinear_GxE","sleep_alcohol_PGS"}
-    assert pd.read_csv(a/"interaction_tests.csv").query('family=="LE8_by_LE8"').shape[0]==28
-    assert not (pd.read_csv(a/"prot/group_paths.csv").causal_identified.any())
-    for report in (out/"paper").glob("*.csv"):
-        assert "eid" not in pd.read_csv(report,nrows=0).columns
-    print("PASS",len(SPEC),"cohort audits,",len(subset.split(",")),"fitted traits")
-
-if __name__=="__main__":
-    if len(sys.argv)>1 and sys.argv[1]!="--full":
-        dest=Path(sys.argv[1]).resolve()
-        dest.mkdir(parents=True,exist_ok=True)
-        main(dest,"--full" in sys.argv)
+    call("paper","--traits",subset,"--analysis-root",out,"--submit","local","--cores",1)
+    p=out/"paper"
+    get=lambda k:pd.read_csv(p/(k+".csv"))
+    assert set(get('analysis_coverage').platform)=={'met'}
+    assert not list((out/'main').glob('*/prot'))
+    m=get('four_models')
+    assert set(m.Y)==set(subset.split(','))
+    for _,v in m.groupby('Y'):
+        assert sorted(v.model)==['M1','M2','M3','M4'] and v.N.nunique()==1
+    for (trait,key),a in get('four_blocks').groupby(['Y','ending_model']):
+        b=get('four_contrasts')
+        assert np.isclose(a.gain.sum(),b[(b.Y==trait)&(b.model==key)&(b.reference==('M2' if key=='M4' else 'M1'))].gain.item())
+    assert len(get('four_contrasts'))==len(m)
+    assert set(get('biom_status').Y)==set(m.Y)-{'edu','height'}
+    assert set(get('biom_status').status)=={'ok'}
+    assert len(get('biom_recovery'))==20*get('biom_status').shape[0]
+    assert get('biom_performance').groupby('Y').N.nunique().eq(1).all()
+    assert set(get("biom_signature").domain)=={'diet','sleep','pa','alcohol','smoke'}
+    assert not get('biom_weights').marker.str.contains('^bb_(?:HBA1C|TC|LDL)$').any()
+    pairs=get('tail_matches')
+    assert pairs.loc[pairs.pairs>0,'mean_abs_gap_LE8'].max()<1e-6
+    assert len(get('biom_replace_one'))==8*len(get('biom_status'))
+    assert 'tail_AUC' not in get('tail_performance')
+    assert set(get('tail_contrasts').ranking)=={'penalty','veto'}
+    assert set(get('tail_ranking').ranking)>={'penalty','veto','M1','M4'}
+    assert set(get('CVD').Y)==set(m.Y)&{'cvd_afib','stroke_i','cvd_cad'}
+    assert len(get('cvd_BP_cells'))==9*len(get('CVD'))
+    assert set(get('tail_followup').Y)==set(get('CVD').Y)
+    for book in ['CVD','Four','Tail','Biom']:assert (p/(book+'.xlsx')).stat().st_size>2000
+    assert not list(out.glob('*.lock'))
+    print('PASS',subset,'four designs, twins, nested proxies, paper',flush=True)
+if __name__=='__main__':
+    args=[v for v in sys.argv[1:] if v!='--full']
+    if args:
+        base=Path(args[0]).resolve()
+        base.mkdir(exist_ok=True,parents=True)
+        main(base,'--full' in sys.argv)
     else:
-        with tempfile.TemporaryDirectory() as folder:
-            main(Path(folder),"--full" in sys.argv)
+        with tempfile.TemporaryDirectory() as tmp:main(Path(tmp),'--full' in sys.argv)

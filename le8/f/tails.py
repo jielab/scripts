@@ -165,55 +165,6 @@ def twins(y,w,g,h,ref,keys,age,pgs,rest,seed):
     if ok and np.isfinite(v['p']):v['status']='ok'
     return v
 
-def clinical(d,u,pred,adj,out,seed):
-    specs,points,total=rules(d,u)
-    test=d.role.eq('test').to_numpy()
-    g=pd.factorize(d.group)[0]
-    y=d.case.to_numpy(float);w=d.w.to_numpy(float)
-    ages=d.age.to_numpy();pg=u['own'];sex=d.sex.to_numpy()
-
-    strata=[sex,ages//5,np.digitize(pg,[-1,0,1])]
-    rows=[];ranks=[];pairs=[];grad=[]
-    for key,(ok,h,t) in specs.items():
-        for scope,m in [('test',test&ok),('full_descriptive',ok)]:
-            if scope!='test' and key not in ZERO+['any_zero','two_zero','three_zero','BMI_BP_zero','mean_lt50']:continue
-            rec=rate(y[m],w[m],g[m],h[m])
-            if scope!='test':rec['p']=NAN
-            rec.update(rule=key,cutoff=t,scope=scope,missing=int((~ok&(test if scope=='test' else True)).sum()))
-            if not ok.any():rec['status']='missing_input'
-            rows.append(rec)
-        if key not in TARGET:continue
-        m=test&ok
-        for name,score in [('M3',pred['adj_equal_pgs']),('M6',pred[adj])]:
-            sel=topk(score[ok[test]],int((m&h).sum()))
-            result=budget(y[m],w[m],g[m],h[m],sel)
-            ranks.append(dict(rule=key,model=name,**result))
-        field=focus(key)
-        rest=(total-points[:,SCORES.index(field)])/7 if field else total/8
-        if field:
-            for binname,cell in [('below60',rest<60),('60_to_lt80',(rest>=60)&(rest<80)),('80_plus',rest>=80)]:
-                q=m&h
-                rec=rate(y[q],w[q],g[q],cell[q])
-                rec.pop('p',None)
-                grad.append(dict(rule=key,other_seven=binname,**rec))
-        if not field and key not in ('any_zero','two_zero','three_zero','BMI_BP_zero'):continue
-        ref=m&~h
-        if key in ('two_zero','three_zero'):ref &= u['zero']==0
-        if key=='BMI_BP_zero':ref &= (u['x'][:,4]!=1)&(u['x'][:,7]!=1)
-        designs=[('demographic_PGS',ref,strata),('same_total',ref,strata+[np.round(total,6)])]
-        if field:
-            designs+=[('other7_band',ref,strata+[rest//5]),
-                      ('exact7',ref,strata+[d[k+'.pts'].to_numpy() for k in SCORES if k!=field])]
-            if '_tail' in key:
-                designs.append(('same_score_category',ref,strata+[points[:,SCORES.index(field)],rest//5]))
-        for design,pool,keys in designs:
-            rec=twins(y,w,g,m&h,pool,keys,ages,pg,rest,seed)
-            if not field:
-                for tag in ['diff_','mean_abs_gap_']:rec[tag+'LE8_mean']=rec.pop(tag+'other7_mean',NAN)
-            pairs.append(dict(rule=key,match=design,**rec))
-    for name,v in [('rates',rows),('budget',ranks),('twins',pairs),('other7',grad)]:
-        pd.DataFrame(v).to_csv(out/('tail_'+name+'.csv'),index=False)
-
 def fit_probs(X,y,w,fit,cal,test):
     if min((y[fit]* (w[fit]>0)).sum(),((1-y[fit])*(w[fit]>0)).sum())<30:return None
     if min((y[cal]*(w[cal]>0)).sum(),((1-y[cal])*(w[cal]>0)).sum())<10:return None
@@ -238,51 +189,179 @@ def compare(y,w,g,h,p,q):
         r['gain_net_per1000_at_'+str(round(100*a))]=1000*ratio(v*(y-(1-y)*a/(1-a)),w)[0]
     return r
 
-def incremental(d,u,out,assays):
-    """Secondary sufficiency checks. YS features do not enter M1-M6.
-    Discovery <300 is excluded from supervised outcome fits for assay checks.
-    Only paired comparisons on identical participants are interpretable.
-    """
-    specs,points,total=rules(d,u)
-    rows=[];code=d.role_code.to_numpy()
-    w0=d.w.to_numpy(float);y0=d.case.to_numpy(float)
-    g0=pd.factorize(d.group)[0]
-    sets={'clinical':(np.arange(len(d)),None),**assays}
-    if {'prot','met'}<=set(assays):
-        (p,px),(m,mx)=assays['prot'],assays['met']
-        ix,i,j=np.intersect1d(p,m,assume_unique=True,return_indices=True)
-        sets['both']=(ix,np.c_[px[i],mx[j]])
-    for layer,(ix,assay) in sets.items():
-        c=code[ix];f=(c<600)&(c>=(0 if assay is None else 300));cal=(c>=700)&(c<800);t=c>=800
-        y,w,g=y0[ix],w0[ix],g0[ix]
-        context=np.c_[u['c'][ix],u['own'][ix]]
-        full=np.c_[context,curve(u['x'][ix])]
-        designs={'profile':full}
-        if assay is None:
-            designs.update({k:np.c_[context,curve(u['x'][ix,j:j+1])] for j,k in enumerate(SCORES)})
-            designs['count']=np.c_[context,u['zero'][ix],u['zero'][ix]>=2]
+
+def evaluate_tails(d,u,pred,offset,o,out):
+    """Tail flags are deterministic. An override is a screen, not a probability of one."""
+    from masked import flags,analyze
+    from scipy.optimize import minimize
+    analyze(d,u,pred,out,o.seed,o.horizon)
+    fit=d.role.eq('fit').to_numpy();te=d.role.eq('test').to_numpy()
+    y=d.case.to_numpy(float);w=d.w.to_numpy(float)
+    G=pd.factorize(d.group[te])[0];y0=y[te];w0=w[te]
+    age=d.age.to_numpy()[te];sex=d.sex.to_numpy()[te];pg=u['own'][te]
+    total=d[[v+'.pts' for v in SCORES]].sum(axis=1).to_numpy()
+    mean_cut=total[fit].mean()/8
+    over=total[te]/8>=mean_cut
+    keys=[sex,age//5,np.digitize(pg,[-1,0,1]),np.round(total[te],6)]
+    allflags={(k,p):(ok,h,meta) for k,p,ok,h,meta in flags(d,fit)}
+    data=[];matched=[];summary0=[];budget0=[];repeats=[];within=[];modelinfo=[];contrasts=[]
+    for pct in [95,99,0]:
+        if pct:
+            core=['BMI','LDL','BP']
+            raw=[allflags[k,pct] for k in core]
+            ok=np.logical_and.reduce([a[0] for a in raw]);H=np.column_stack([a[1] for a in raw])
+            ruleset={k:allflags[k,pct] for k in core+['Any_of_3','At_least_2','HbA1c','nonHDL','SBP','DBP']}
         else:
-            designs['profile_YS']=np.c_[full,assay]
-        predictions={}
-        for name,X in designs.items():
-            try:predictions[name]=fit_probs(X,y,w,f,cal,t)
-            except ValueError as ex:
-                if 'converge' not in str(ex):raise
-                predictions[name]=None
-        for rule in TARGET:
-            mask=specs[rule][1][ix]&t
-            comparisons=[('profile','profile_YS')]
-            if assay is None:
-                has=specs[rule][1][ix]&f
-                predictions['rule_only']=None
-                if supported(y[has],w[has],g[has]):
-                    predictions['rule_only']=np.full(len(ix),ratio(y[has],w[has])[0])
-                comparisons=[('rule_only','profile')]
-                if focus(rule):
-                    comparisons += [('rule_only',focus(rule)),(focus(rule),'profile')]
-                elif rule in ('any_zero','two_zero','three_zero','BMI_BP_zero'):
-                    comparisons += [('count','profile')]
-            for left,right in comparisons:
-                rows.append(dict(rule=rule,layer=layer,base=left,added=right,n_fit=f.sum(),n_cal=cal.sum(),n_fit_flag=int((specs[rule][1][ix]&f).sum()),
-                     **compare(y,w,g,mask,predictions[left],predictions[right])))
-    pd.DataFrame(rows).to_csv(out/'tail_increment.csv',index=False)
+            H=u['x']>=1;ok=np.ones(len(d),bool)
+            ruleset={v:(ok,H[:,j],dict(threshold=0)) for j,v in enumerate(SCORES)}
+            ruleset.update(any_zero=(ok,H.any(1),{}),two_zero=(ok,H.sum(1)>=2,{}))
+        counts=H.sum(1)
+        offset_logit=logit(np.clip(offset,.000001,.999999))
+        tr=fit&ok&(w>0)&(counts>0)
+        # Conditional extra log-odds. Nonnegative coefficient, zero gain allowed.
+        Z=np.column_stack([H,counts>=2]).astype(float)
+        adjusted=None
+        if tr.sum()>=100 and y[tr].sum()>=10:
+            A=Z[tr];W=w[tr];Y=y[tr];B=offset_logit[tr]
+            def fn(beta):
+                z=B+A@beta
+                return W@(np.logaddexp(0,z)-Y*z)+5*(beta@beta),A.T@(W*(expit(z)-Y))+10*beta
+            fit0=minimize(fn,np.zeros(Z.shape[1]),jac=True,bounds=[(0,None)]*Z.shape[1],method='L-BFGS-B')
+            if fit0.success:
+                adjusted=expit(offset_logit[te]+Z[te]@fit0.x)
+                for k,b in zip((core if pct else SCORES)+['multiple'],fit0.x):
+                    modelinfo.append(dict(percentile=pct,component=k,log_odds_penalty=b,n_training_tail=int(tr.sum())))
+        for key,(valid,hit,meta) in ruleset.items():
+            valid0=valid[te];hit0=hit[te]&valid0
+            base=dict(rule=key,percentile=pct,**meta)
+            group=G[valid0];a=hit0[valid0]
+            if not valid0.any():
+                summary0.append(dict(base,status='no_input'));continue
+            stats=rate(y0[valid0],w0[valid0],group,a)
+            summary0.append(dict(base,**stats))
+            if not a.any() or a.all():continue
+            comparators={k:pred[k] for k in ['M1','M4']}
+            if adjusted is not None and key in ('Any_of_3','At_least_2','any_zero','two_zero'):
+                comparators['penalty']=adjusted
+            for ref,z in comparators.items():
+                sel=topk(z[valid0],a.sum())
+                budget0.append(dict(base,reference=ref,**budget(y0[valid0],w0[valid0],group,a,sel)))
+            if key in ['SBP','DBP']:continue
+            for scope,subset in [('same_total',valid0),('masked',valid0&over)]:
+                test=hit0&subset;ref=subset&~hit0
+                reps=o.pair_repeats if key in ('Any_of_3','At_least_2','any_zero','two_zero') else 1
+                for b in range(reps):
+                    L,R=pair_indices(test,ref,keys,age,pg,G,o.seed+b)
+                    if b==0:
+                        rr=twins(y0,w0,G,test,ref,keys,age,pg,total[te]/8,o.seed)
+                        for tag in ['diff_','mean_abs_gap_']:
+                            rr[tag+'LE8']=rr.pop(tag+'other7_mean',NAN)
+                        p1,f1=ratio(y0[L],w0[L]);p0,f0=ratio(y0[R],w0[R])
+                        value=div(p1,p0)
+                        ci(rr,'RR',value,(f1/p1-f0/p0)*value if min(p1,p0)>0 else f1*0,np.arange(len(L)),
+                           rr['status']=='ok' and min(p1,p0)>0)
+                        if rr['status']=='ok' and min(p1,p0)>0:
+                            rr['RR_lo'],rr['RR_hi']=value*np.exp(np.array([-1,1])*1.96*np.linalg.norm(f1/p1-f0/p0))
+                        rr['effect_gate']=bool(rr['status']=='ok' and rr['risk_difference']>=.10 and np.isfinite(value) and value>=1.5)
+                        matched.append(dict(base,scope=scope,LE8_mean_fit=mean_cut,**rr))
+                    if reps>1:
+                        p1,_=ratio(y0[L],w0[L]);p0,_=ratio(y0[R],w0[R])
+                        repeats.append(dict(base,scope=scope,draw=b+1,pairs=len(L),RD=p1-p0,RR=div(p1,p0)))
+                    if b or not len(L):continue
+                    discord=(y0[L]!=y0[R])&(w0[L]*w0[R]>0)
+                    l,r=L[discord],R[discord]
+                    if len(l):
+                        methods={**pred,'veto':hit0.astype(float)}
+                        if adjusted is not None and key not in ('HbA1c','nonHDL') and np.all(ok[te][np.r_[L,R]]):methods['penalty']=adjusted
+                        concordance={}
+                        # Each discordant pair is one independent unit. Higher is better.
+                        pw=w0[l]*w0[r]
+                        for name,z in methods.items():
+                            result=.5+.5*np.sign((z[l]-z[r])*(y0[l]-y0[r]))
+                            concordance[name]=result
+                            data.append(dict(base,scope=scope,ranking=name,discordant=len(l),
+                                correct=int((result==1).sum()),ties=int((result==.5).sum()),
+                                accuracy=np.average(result,weights=pw)))
+                        for rule in ('penalty','veto'):
+                            if rule not in concordance:continue
+                            for comp in ('M1','M4'):
+                                diff=concordance[rule]-concordance[comp]
+                                gain,phi=ratio(diff,pw)
+                                result=dict(base,scope=scope,ranking=rule,reference=comp,discordant=len(l),
+                                    better=int((diff>0).sum()),worse=int((diff<0).sum()),same=int((diff==0).sum()),
+                                    effective_pairs=pw.sum()**2/(pw@pw),p=NAN)
+                                ci(result,'gain',gain,phi,np.arange(len(l)),result['effective_pairs']>=30)
+                                if 'gain_lo' in result:
+                                    result['p']=2*norm.sf(abs(gain/np.linalg.norm(phi)))
+                                contrasts.append(result)
+            if key not in ('Any_of_3','At_least_2','any_zero','two_zero'):continue
+            m=hit0
+            for name,z in list(pred.items())+[('penalty',adjusted)]:
+                if z is None:continue
+                v=compare(y0,w0,G,m,pred['M4'],z)
+                within.append(dict(base,ranking=name,**v))
+            within.append(dict(base,ranking='veto',status='constant_in_flagged_set',n=m.sum(),
+                               events=int(y0[m].sum()),observed=stats.get('PPV')))
+    for k,rows in [('rates',summary0),('matches',matched),('budget',budget0),('ranking',data),('contrasts',contrasts),
+                   ('repeats',repeats),('performance',within),('penalties',modelinfo)]:
+        if rows:pd.DataFrame(rows).to_csv(out/('tail_'+k+'.csv'),index=False)
+
+def follow_up(d,u,pred,offset,o,out):
+    """Post hoc checks motivated by the earlier YGB release. Keep separate from primary tails."""
+    from metrics import censoring
+    from masked import flags
+    from scipy.optimize import minimize_scalar
+    tr=d.role.eq('fit').to_numpy()
+    te=d.role.eq('test').to_numpy()
+    point=d[[v+'.pts' for v in SCORES]].to_numpy()
+    age=d.age.to_numpy()[te]; sex=d.sex.to_numpy()[te];pg=u['own'][te]
+    g=pd.factorize(d.group[te])[0];y=d.case.to_numpy(float)[te]
+    total=np.round(point[te].sum(1),6)
+    keys=[sex,age//5,np.digitize(pg,[-1,0,1])]
+    tests=[]; comparisons=[]; budgets=[]
+    rules=[('SBP',p,ok,h,meta['threshold']) for k,p,ok,h,meta in flags(d,tr) if k=='SBP']
+    zero=point[:,[4,7]]==0
+    rules.append(('BMI_BP_both_zero',0,zero.all(1)|~zero.any(1),zero.all(1),0))
+    for rule,pct,ok,hit,cut in rules:
+        if not ok[tr].any() or not hit[tr].any():continue
+        base=dict(rule=rule,percentile=pct,threshold=cut,post_hoc=True)
+        # Can a flag, or a continuous excess above the same cut, improve M4?
+        w=d.w.to_numpy(float);z=logit(np.clip(offset,1e-7,1-1e-7))
+        fit=tr&hit&ok&(w>0); m=hit[te]&ok[te]
+        if m.any() and fit.sum()>=100 and d.case.to_numpy()[fit].sum()>=10:
+            terms={'binary_increment':hit.astype(float)}
+            if rule=='SBP':
+                terms['continuous_excess']=np.maximum(d.sbp.to_numpy()-cut,0)/10.
+            choices={'M4':pred['M4']}
+            for term,x in terms.items():
+                def objective(b):
+                    a=z[fit]+b*x[fit]
+                    return w[fit]@(np.logaddexp(0,a)-a*d.case.to_numpy()[fit])+5*b*b
+                opt=minimize_scalar(objective,method='bounded',bounds=(0.,10.))
+                if not opt.success:continue
+                b=opt.x if objective(opt.x)<objective(0) else 0.
+                pr=expit(z[te]+b*x[te])
+                choices[term]=pr
+                comparisons.append(dict(base,term=term,coefficient=b,**compare(y,w[te],g,m,pred['M4'],pr)))
+            for name,score in choices.items():
+                v=ok[te];selection=topk(score[v],int(m.sum()))
+                budgets.append(dict(base,competitor=name,**budget(y[v],w[te][v],g[v],m[v],selection)))
+        # Rebuild pairs among survivors and refit the censoring distribution after a landmark.
+        for lag in [o.lag]+([2.] if o.lag<2<o.horizon else []):
+            at=d.time.to_numpy()>lag
+            if not (at&tr).any():continue
+            ww=np.zeros(len(d))
+            ww[at]=censoring(d.loc[at],o.horizon)
+            arm=(hit&at&ok)[te];ref=(~hit&at&ok)[te]
+            schemes={'same_total':[total]}
+            if rule=='SBP':
+                other=[point[te,i] for i in range(8) if i!=7]
+                schemes.update(same_total_same_BP_score=[total,point[te,7]],
+                               same_other_seven=other,identical_eight_scores=other+[point[te,7]])
+            for tag,extra in schemes.items():
+                a=twins(y,ww[te],g,arm,ref,keys+extra,age,pg,total/8,o.seed)
+                for prefix in ('mean_abs_gap_','diff_'):a[prefix+'LE8']=a.pop(prefix+'other7_mean',NAN)
+                a['RR']=div(a['flag_risk'],a['reference_risk'])
+                tests.append(dict(base,match=tag,start_year=lag,end_year=o.horizon,**a))
+    for name,rows in [('followup',tests),('followup_penalty',comparisons),('followup_budget',budgets)]:
+        if rows:pd.DataFrame(rows).to_csv(out/('tail_'+name+'.csv'),index=False)

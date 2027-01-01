@@ -176,34 +176,3 @@ def run(d,u,out):
     combine(pd.DataFrame(rows)).to_csv(out/'interaction_screen.csv',index=False)
 
 
-def risk_check(d,u,pnull,out):
-    """Does heterogeneity exceed predictions of a frozen additive logit model?
-    Pooled contrasts use all four IPCW cells, with ratio-estimator cluster SE."""
-    train=d.role.eq('fit').to_numpy();test=d.role.eq('test').to_numpy()
-    sub=d.loc[test]; w=sub.w.to_numpy();y=sub.case.to_numpy()
-    groups=pd.factorize(sub.group)[0]
-    g=u['own'];lo,hi=np.quantile(g[train],[.2,.8])
-    cells=[]
-    for key,a in zip(SCORES+['mean'],list(u['x'].T)+[u['mean']]):
-        b=a[test]
-        v=g[test]
-        rec=dict(component=key,lower_G=lo,upper_G=hi,p=np.nan,status='insufficient_support')
-        diff=np.zeros(2);ifn=np.zeros(len(w));valid=hi>lo
-        for i,ex in enumerate((b<=.2,b>.5)):
-            for j,gen in enumerate((v<=lo,v>=hi)):
-                mask=ex&gen&(w>0)
-                sw=w[mask].sum()
-                rec[f'n{i}{j}']=mask.sum()
-                if y[mask].sum()<10 or (1-y[mask]).sum()<10:
-                    valid=False;continue
-                sign=1 if i==j else -1
-                actual,model=(np.average(t[mask],weights=w[mask]) for t in [y,pnull])
-                rec[f'risk{i}{j}']=actual;rec[f'null{i}{j}']=model
-                diff+=sign*np.array([actual,model])
-                ifn[mask]+=sign*w[mask]*(y[mask]-pnull[mask]-actual+model)/sw
-        if valid:
-            se=np.linalg.norm(np.bincount(groups,weights=ifn));b0=diff[0]-diff[1]
-            if se>0:rec.update(status='ok',observed=diff[0],additive_logit=diff[1],
-                  excess=b0,se=se,lower=b0-1.96*se,upper=b0+1.96*se,p=2*norm.sf(abs(b0/se)))
-        cells.append(rec)
-    pd.DataFrame(cells).to_csv(out/'interaction_excess.csv',index=False)

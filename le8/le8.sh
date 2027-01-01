@@ -4,15 +4,19 @@ umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
 cat <<'HELP'
-LE8 | Same score, different profiles | YGB GRCh38
+LE8 | Four models, tails and objective proxies | YGB GRCh38
   ./le8.sh run [options]           One local or LSF task per trait
   ./le8.sh paper [--traits CSV]    Pool matching completed analyses via LSF on HPC
   ./le8.paper.sh run [options]     Same as paper
 
   --traits CSV, --Y CSV            Default (one matching PGS per trait)
     ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,dementia,edu,gout,height,mdd,poag,ra,stroke_i,t2dm,uc
-  --protein-source cojo|OmicsPred|OOF|FinnGen|off   Paired explanations [cojo]
-  --pgs-panel auto|compact|all      auto scans all scored proteins in CAD and compact in others
+  --protein-source cojo|OmicsPred|OOF|FinnGen|off   Only with optional prot [cojo]
+  --depth extended|standard         Default extended adds random controls, exact matches, module
+                                   deletions, full follow-up tests and optional genetic decomposition
+  --null-draws N                    Per random control [100 for CAD, 20 for other diseases]
+  --pair-repeats N                  Repeat pairing [25, first for inference, reuse across draws]
+  --pgs-panel auto|compact|all      Optional protein analyses only. auto scans all scored proteins in CAD and compact in others
                                    compact = original YS, NG reference and 3 named candidates
   --flux auto|off|required         auto looks for prior event histories for CAD, AF and stroke
                                    required insists on dated events for each requested disease
@@ -22,15 +26,14 @@ LE8 | Same score, different profiles | YGB GRCh38
   --pathways GMT[.gz]              Offline human Reactome GMT included
   --dir-pgs DIR                    GWAS common root [DIR_GWAS/main/common]
   --pgs-format csx|top|cojo        Read Y/pgs/METHOD/Y.METHOD.pgs[.gz] [csx]
-  --component-pgs FILE             Optional M4 TSV. Header: component<TAB>trait
-                                   or component<TAB>path (absolute or relative to TSV)
-                                   Disabled by default. Explicit maps need all components:
-                                   diet pa smoke sleep bmi nonhdl hba1c bp
-                                   Columns #IID, TRAIT.ALLELE_CT, TRAIT.SCORE_SUM.
-                                   M4 subtracts each fit-centered PGS effect in points,
-                                   then averages and adds covariates. Exploratory only.
-                                   Missing inputs or incomplete coverage skip M4 alone.
-                                   See mean_projection.csv for each component.
+  --seek on|off|required           Behaviour mapping with bbc.raw or all and met.raw [on]
+  --outer-folds N --inner-folds N  Family folds for proxy discovery [5 by 3]
+  --screen N --max-markers N       Per domain preselection and final cap [120,20]
+  M1 mean + C                       M2 mean + C + disease PGS
+  M3 nonlinear profile + C          M4 nonlinear profile + C + disease PGS
+  Both profiles include pairwise interactions. M4 also includes gene interactions.
+  Tails use matched counts, risk differences, RR, precision and recall.
+  Biom compares each assay panel to the same questionnaire definition.
   --pgs-provenance SOURCE          unknown|external|out_of_fold|in_sample [unknown]
   --data DIR                       YGB directory with Rdata/ [DIR_YGB]
   --groups FILE                    Validated eid/group TSV [KING map or pairs]
@@ -41,17 +44,18 @@ LE8 | Same score, different profiles | YGB GRCh38
   --death competing|censor         Death as a competing outcome or censored [competing]
   --horizon YEARS                  Fixed horizon from baseline [10]
   --lag YEARS                      Event-free landmark [0], horizon stays fixed
-  --explain always|auto|off        All diseases regardless of AUC [always]
+  --explain always|auto|off        Additional mechanism panels, independent of --seek [always]
                                    auto is a compatibility alias for always
-  --biom prot,met                  Assay layers for incident outcomes [prot,met]
+  --biom met                       NMR explanations [met]. Explicit prot,met adds proteins.
   --modules N --budget N           Modules [6] and max markers [50] per panel
-  --trees N --iterations N         Proxy trees [80], boosting iterations [150]
+  --trees N --iterations N         Mechanism trees [80], legacy iterations [150]
   --bootstrap N --seed N           Paired family resamples [500, min 20], seed [2026]
   --analysis-root DIR              Output [DIR_ANALYSIS/le8]
   --submit auto|local|hpc          Execution [auto]
   --queue NAME --cores N           LSF queue [38] and CPU budget [24]
   Tail audit is automatic for incident endpoints, all 8 scores and fit-only tails.
-  Reports: paper/tail_P95.csv (BMI, bb_LDL, BP and LE8), Tail.xlsx and tail_*.csv. No effect on M1-M6 or assay selection.
+  Three CVD outcomes lead. Other traits are checks only.
+  Reports: paper/CVD.xlsx, CVD.csv, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
   Matched peers are unrelated clinical matches, not biological twins.
   --tables-only                    Paper mode only. Skip paper/ figures and XLSX
   --plan-only                      Print requested jobs without reading inputs

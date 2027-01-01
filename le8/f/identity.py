@@ -7,7 +7,7 @@ from predict import curve
 from deep import moment
 from metrics import standardize
 
-def pairs(d,u,idx,seed):
+def pairs(d,u,idx,seed,lock=()):
     """Disjoint pairs. Outcome, blood values and component differences are hidden."""
     n=len(idx)
     s=d.iloc[idx]
@@ -17,6 +17,10 @@ def pairs(d,u,idx,seed):
         age=np.floor(s.age.to_numpy()/5),liability=np.digitize(g,[-1,0,1]),
         total=np.round(800*(1-u['mean'][idx]),6))).iloc[perm].drop_duplicates('group')
     keys=['total','sex','age','liability']
+    for col in lock:
+        name="component_"+str(col)
+        a[name]=np.round(u["x"][idx[a.i.to_numpy()],col],7)
+        keys.append(name)
     a=a.sort_values(keys,kind='stable')
     block=a.groupby(keys,sort=False)
     a=a[block.cumcount()<2*(block.i.transform('size')//2)]

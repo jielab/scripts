@@ -59,7 +59,7 @@ def workflow(root):
     inputs(root/'data',root)
     opts=['--analysis-root',root/'out','--traits','cvd_cad','--submit','local','--cores',1]
     print(call('run',*opts,'--data',root/'data','--dir-pgs',root/'gwas/main/common',
-             '--flux','required','--flux-root',root/'flux_demo','--cojo-root',root/'scores',
+             '--biom','prot,met','--flux','required','--flux-root',root/'flux_demo','--cojo-root',root/'scores',
              '--iterations',8,'--trees',6,'--modules',3,'--budget',8,'--bootstrap',22))
     call('paper',*opts)
     p=root/'out/paper'
@@ -73,6 +73,22 @@ def workflow(root):
     assert np.allclose(complete.p,complete[['p_alignment','distal_p','residual_p']].max(axis=1))
     assert complete.start_year.eq(0).all() and complete.end_year.eq(10).all()
     assert (p/'Proxy.xlsx').is_file()
+    assert (p/'Evidence.xlsx').is_file()
+    assert (get('analysis_coverage').stress_tube>0).all()
+    ab=get('course_ablation')
+    assert len(ab)==10 and (ab.components==7).sum()==8 and ab.status.eq('ok').all()
+    assert np.allclose((ab.gain.iloc[0]-ab.gain)[1:],ab.attenuation[1:])
+    assert 'hba1c_ngsp' in ab.clinical_values.iloc[-1]
+    draws=get('stress_random')
+    assert set(draws.target)=={'tube','owner_adjusted'}
+    for t,k in [('tube','stress_tube'),('owner_adjusted','stress_strata')]:
+        v=get(k).query("task=='composition' and panel=='YS' and match=='total'")
+        for row in v.itertuples():
+            assert np.allclose(draws[(draws.platform==row.platform)&(draws.target==t)].observed,row.estimate)
+    assert {'YS','NS'} <= set(get('stress_tube').panel)
+    assert {'prot','met','both'} <= set(get('stress_joint_tube').panel)
+    for name in ['course_cox','stress_random','stress_genetic_gain']:
+        assert not get(name).empty,name
     assert not list((root/'out').rglob('*.lock'))
     for f in p.glob('*.csv'):assert 'eid' not in pd.read_csv(f,nrows=0).columns
     print('PASS molecular scoring, history updating, aggregation and no ID output')

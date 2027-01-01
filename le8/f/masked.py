@@ -48,7 +48,7 @@ def ratios(r,key,u,pu,v,pv,g,ok):
         se=np.linalg.norm(np.bincount(g,weights=pu/u-pv/v))
         r[key+'_lo'],r[key+'_hi']=value*np.exp(np.array([-1,1])*1.96*se)
 
-def analyze(d,u,pred,adj,out,seed,horizon):
+def analyze(d,u,pred,out,seed,horizon):
     test=d.role.eq('test').to_numpy(); fit=d.role.eq('fit').to_numpy()
     from cohort import SCORES
     le=d[[k+'.pts' for k in SCORES]].mean(axis=1).to_numpy()
@@ -83,7 +83,7 @@ def analyze(d,u,pred,adj,out,seed,horizon):
             ratios(r,'vs_peer',v,ph,b,pb,g,good)
             ci(r,'risk_difference',v-b,ph-pb,g,good)
             if cut_scope!='fit':r['p']=NAN
-            for model,name in [('M1','equal'),('M2','adj_equal'),('M3','adj_equal_pgs'),('M6',adj)]:
+            for model,name in zip(pred,pred):
                 expected,pe=ratio(pred[name],w*h)
                 r['predicted_'+model]=expected
                 ratios(r,'OE_'+model,v,ph,expected,pe,g,ok)

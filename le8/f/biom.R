@@ -6,7 +6,7 @@ stopifnot(is.data.frame(d), "eid" %in% names(d), !anyDuplicated(d$eid), !anyDupl
 id <- as.character(d$eid)
 stopifnot(!anyNA(id), all(nzchar(id)))
 writeLines(id,file.path(args[2],"ids"))
-fields <- setdiff(names(d)[vapply(d,is.numeric,logical(1))],"eid")
+fields <- setdiff(names(d)[vapply(d,function(v) is.numeric(v) && !inherits(v,c("Date","POSIXt","difftime")),logical(1))],"eid")
 if(!length(fields)) stop("No numeric assays")
 writeLines(fields,file.path(args[2],"features"))
 out <- file(file.path(args[2],"biom.bin"),"wb")

@@ -9,7 +9,7 @@ root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/"f"))
 from cohort import classify, split_groups, load_pgs
 from metrics import censoring, auc
-from predict import derive, designs
+from predict import derive, features
 from cohort import SCORES
 
 
@@ -65,17 +65,11 @@ def run():
     d.loc[1,scores]=75.
     def make():
         u=derive(d,["age","sex"],scores,["Y.pgs"],"Y")
-        return dict(designs(u,np.ones(8)/8))
-    before=make()
-    assert before["equal"][0,0]==before["equal"][1,0]==.25
-    assert np.allclose(before["fail_two"][:2,-1],[1.,.25])
-    assert np.allclose(before["graded_penalty"][:2,-1],[.65,.25])
-    d.loc[120:,"Y.pgs"]+=100
-    d.loc[120:,scores]=0
-    d["alcohol_now"]=rng.normal(size=n)
-    d["bmi"]=rng.normal(size=n)
-    after=make()
-    assert all(np.allclose(v[:120],after[k][:120]) for k,v in before.items())
-    print("PASS timing, IPCW, ties, families, own-PGS mapping, fail rules, training isolation")
-
-if __name__=="__main__": run()
+        return {m:features(u['c'],u['x'],SCORES,u['own'] if m in (2,4) else None,m>=3)[0] for m in (1,2,3,4)}
+    b=make()
+    assert np.allclose(b[1][:2,-1],.25) and not np.array_equal(b[3][0,-36:],b[3][1,-36:])
+    d['Y.pgs']=rng.normal(size=n)
+    a=make()
+    for k in b: assert np.array_equal(b[k],a[k])==(k in (1,3))
+    print("PASS endpoint timing, censoring, M1/M3 independence of PGS, families and ties")
+if __name__=='__main__':run()

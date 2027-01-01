@@ -13,7 +13,7 @@ DEFAULT_TRAITS = csv("ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,de
 
 
 def options():
-    p = parser("le8", "Distal incident risk, interactions and group-level molecular explanation")
+    p = parser("le8", "Four LE8 models, matched tails and cross-fitted blood proxies")
     p.add_argument("--traits",dest="Y",type=csv)
     p.set_defaults(Y=DEFAULT_TRAITS,cores=24,queue="38")
     p.add_argument("--tables-only",action="store_true",help="Only pool CSV results")
@@ -31,7 +31,11 @@ def options():
         default=Path(os.getenv("DIR_YGB", WORK / "phe/ygb")),
         help="phenotype root containing Rdata/",
     )
-    p.add_argument("--component-pgs",type=Path,help="Optional M4 TSV with component and trait or path")
+    p.add_argument("--outer-folds",type=int,default=5)
+    p.add_argument("--inner-folds",type=int,default=3)
+    p.add_argument("--screen",type=int,default=120)
+    p.add_argument("--max-markers",type=int,default=20)
+    p.add_argument("--seek",choices=("on","off","required"),default="on")
     p.add_argument("--groups", type=Path, help="KING component TSV with eid and group")
     p.add_argument(
         "--pgs", dest="genes", type=csv, help="traits without .pgs, defaults to all traits in --Y"
@@ -62,11 +66,11 @@ def options():
         default="always",
         help="run all requested assay layers for every disease (auto is an alias for always)",
     )
-    p.add_argument("--biom", type=csv, default="prot,met", help="explanation layers")
+    p.add_argument("--biom", type=csv, default="met", help="met by default, optional prot,met")
     for key, n, desc in [
         ("seed", 2026, "prespecified random seed"),
         ("bootstrap", 500, "paired family draws"),
-        ("iterations", 150, "boosting steps"),
+        ("iterations", 150, "legacy compatibility, no effect on the four models"),
         ("trees", 80, "proxy regressor trees"),
         ("budget", 50, "marker cap per panel"),
         ("modules", 6, "modules per panel"),
@@ -75,7 +79,13 @@ def options():
     p.add_argument("--pgs-panel",choices=["auto","compact","all"],default="auto")
     p.add_argument("--flux",choices=["auto","off","required"],default="auto")
     p.add_argument("--flux-root",type=Path)
+    p.add_argument('--depth',choices=['standard','extended'],default='extended')
+    p.add_argument('--null-draws',type=int,help='Random group refits per null type, CAD 100 and others 20')
+    p.add_argument('--pair-repeats',type=int,default=25)
     o = p.parse_args()
+    if o.null_draws is not None and o.null_draws<1:p.error('Use at least one draw')
+    if o.pair_repeats<1:p.error('Use at least one pairing')
+    o.extended=o.depth=='extended'
     o.flux_root=(o.flux_root or o.analysis_root.parent/"flux").resolve()
     o.flux_inputs={}
     if o.flux!="off":
@@ -98,7 +108,12 @@ def options():
     # Old CLI invocations should receive the same unconditional behavior.
     if o.explain == "auto":
         o.explain = "always"
-    o.assay_policy = "paired_plasma_flux_v3"
+    if not (2<=o.outer_folds<=20 and 2<=o.inner_folds<=10 and 1<=o.max_markers<=o.screen):
+        p.error('Invalid nested CV configuration')
+    if 'prot' not in o.biom or o.explain=='off':
+        if o.protein_scores is not None:p.error("External protein scores require --biom prot,met --explain always")
+        o.protein_source="off"
+    o.assay_policy = "four_tail_seek_5"
     o.genes = o.genes or o.Y
     if set(o.genes)!=set(o.Y):
         p.error("--pgs, if supplied, must name exactly the selected outcomes. Each analysis uses only its own score.")
@@ -114,7 +129,7 @@ def options():
         if missing:
             p.error("Missing or empty PGS files:\n" + "\n".join(missing))
         o.pgs_files = {f.name: [f.stat().st_size, f.stat().st_mtime_ns] for f in files}
-    if not set(o.biom) <= {"prot", "met"}:
+    if not o.biom or len(set(o.biom))!=len(o.biom) or not set(o.biom) <= {"prot", "met"}:
         p.error("Invalid --biom")
     if not (
         2 <= o.modules <= o.budget
@@ -132,10 +147,11 @@ def analyze(o, y, out, tmp):
     import pandas as pd
     from cohort import prepare, find_file
     from metrics import censoring
-    from predict import derive, locked
-    from predict import score_scan, additive, same_score, restricted_auc, health_genetics_grid
+    from predict import derive,run_four
     from c4_connect import explain,cross_platform
 
+    if o.seek!="off" and not o.check_only and not (find_file(o.data,'bbc.raw') or find_file(o.data,'bbc')):
+        (tmp/'export_bbc').touch()
     d, basic, scores, pgs = prepare(o, y, out, tmp)
     spec=o.endpoint
     continuous=spec["type"]=="continuous"
@@ -149,8 +165,8 @@ def analyze(o, y, out, tmp):
         info["status"]="skipped_sparse_endpoint" if sparse else "inputs_ok"
     elif continuous:
         u=derive(d,basic,scores,pgs,y)
-        winner,_,_=locked(d,u,pgs,o,out,continuous=True)
-        info.update(status="continuous_complete",winner=winner,interaction_tests="not_incident")
+        run_four(d,u,o,out,continuous=True)
+        info.update(status="continuous_complete",interaction_tests="not_incident")
     elif sparse:
         # Omics discovery and held-out recovery need no fitted risk model.
         # Never manufacture an outcome residual when risk cannot be estimated.
@@ -161,34 +177,26 @@ def analyze(o, y, out, tmp):
                     effective_n=t.w.sum()**2/(t.w*t.w).sum()) for r,t in d.groupby("role")]).to_csv(
                     out/"ipcw.csv",index=False)
         u=derive(d,basic,scores,pgs,y)
-        winner,pred,adj=locked(d,u,pgs,o,out)
-        expected=pred[adj]
-        info.update(status="risk_complete",winner=winner)
-        import tails
-        import masked
-        masked.analyze(d,u,pred,adj,out,o.seed,o.horizon)
-        tails.clinical(d,u,pred,adj,out,o.seed)
-        same_score(d,u,pred,winner,out)
-        health_genetics_grid(d,u,pred,winner,out)
-        restricted_auc(d,u,pred,winner,out,o.bootstrap,o.seed)
-        additive(d,u,out)
-        import interaction
-        interaction.run(d,u,out)
-        interaction.risk_check(d,u,pred["adj_additive"],out)
-        counts=d.groupby("role")[["case","control"]].sum()
-        if (
-            counts.loc["test", "case"] >= max(60, u["principal"].shape[1])
-            and counts.loc["fit", "case"] >= 100
-        ):
-            try:
-                score_scan(d, u, out)
-                info["interaction_tests"] = "ok"
-            except ValueError as exc:
-                if "did not converge" not in str(exc): raise
-                info["interaction_tests"]="nonconvergence"
-                traceback.print_exc()
-        else:
-            info["interaction_tests"] = "sparse"
+        import tails,interaction
+        pred,offset=run_four(d,u,o,out,False)
+        expected=pred['M4']
+        info.update(status="risk_complete")
+        tails.evaluate_tails(d,u,pred,offset,o,out)
+        import cvd
+        if y in cvd.CVD:
+            tails.follow_up(d,u,pred,offset,o,out)
+            cvd.bp_scale(d,u,out)
+        info['tail']='complete'
+        if o.seek!='off':
+            import proxy_seek
+            info['biom']=proxy_seek.run(d,u,o,out,tmp)
+            if o.seek=='required' and info['biom']!='ok':raise ValueError('Proxy availability '+info['biom'])
+        else:info['biom']='disabled'
+        if o.extended:
+            import longitudinal
+            longitudinal.ablations(d,u,out,o.cores)
+            interaction.run(d,u,out)
+            info['interaction_tests']='screened'
     if not continuous and not o.check_only:
         bridge={}
         assays={}
@@ -225,14 +233,20 @@ def analyze(o, y, out, tmp):
         if not sparse:
             import transfer
             transfer.run(d,u,store,out,o.seed,covered)
+        if o.extended and store:
+            import challenge
+            challenge.paired_assays(d,u,store,out,o)
+            if not sparse:
+                import longitudinal
+                longitudinal.run(d,u,store,innovations,o,out)
         store.clear()
         if not sparse:
             info['flux_status']=dynamics.run(o,y,d,u,innovations,out)
-            tails.incremental(d,u,out,assays)
-        if len(o.biom)==2:
+
+        if set(o.biom)=={"prot","met"}:
             info["cross_platform"]=cross_platform(bridge,d,out)
         rows=[]
-        for layer in ("prot","met"):
+        for layer in o.biom:
             folder=out/layer
             rows.append(dict(platform=layer, status=info.get(layer,"not_requested"),
                              module_recovery=(folder/"proxy_fidelity.csv").is_file(),
@@ -243,17 +257,7 @@ def analyze(o, y, out, tmp):
             failure=str(info.get(name,""))
             if failure.startswith(("failed_","missing_","insufficient_","degenerate_","recovery_only")):
                 print(f"{y} {name}: {failure}. Retaining all estimable results.",flush=True)
-    if not o.component_pgs:
-        info["M4_status"]="not_requested"
-    elif o.check_only and not sparse:
-        import six
-        result=six.project(d,d.role.eq("fit").to_numpy(),out,o)
-        info["M4_status"]="inputs_ok" if result is not None else "unavailable_component_pgs"
-    elif (out/"six_models.csv").is_file():
-        info["M4_status"]=pd.read_csv(out/"six_models.csv").set_index("id").loc["M4","model_status"]
-    else:
-        info["M4_status"]="not_fitted"
-    info.setdefault("winner","")
+    info['number_models']=4 if (out/'four_models.csv').exists() else 0
     pd.DataFrame([info]).to_csv(out / "status.csv", index=False)
     print(info, flush=True)
 
@@ -265,6 +269,7 @@ def aggregate(o, out):
     sources = {}
     previous = None
     files = {}
+    audit = []
     for y in o.Y:
         src = o.analysis_root / "main" / y
         if not (src / "run.json").is_file():
@@ -292,7 +297,7 @@ def aggregate(o, out):
             "trees",
             "budget",
             "modules",
-            "assay_policy","pgs_panel","flux","flux_root","flux_inputs",
+            "assay_policy","depth","null_draws","pair_repeats","pgs_panel","flux","flux_root","flux_inputs",
             "explain",
             "biom",
         ]
@@ -300,18 +305,36 @@ def aggregate(o, out):
             raise ValueError(f"Re-run {y} with explicit per-trait PGS files before aggregation")
         if r["options"].get("assay_policy") != o.assay_policy:
             raise ValueError(f"{y} uses an earlier analysis policy. Re-run selected traits with this version.")
-        import six
-        legacy_m4=(src/"six_models.csv").is_file() and r["options"].get("m4_definition")!=six.DEFINITION
-        if legacy_m4:
-            print(f"{y} | Suppressing the old M4 until refit with component PGSs.",flush=True)
-        keys += [k for k in ("pathways","cojo_root","protein_scores","protein_source","m4_definition","m4_inputs") if k in r["options"]]
+        keys += ["pathways","cojo_root","protein_scores","protein_source","seek","outer_folds","inner_folds","max_markers","screen"]
         signature = [r["code_sha256"],r["packages"]] + [r["options"][k] for k in keys]
         if sources and signature != previous:
             raise ValueError("Heterogeneous runs. Aggregate compatible traits separately")
         previous = signature
         sources[y] = dict(completed=r["completed_utc"], pgs=r["options"]["pgs_files"],
                          version=r["code_sha256"],options={k:r["options"][k] for k in keys})
-        for platform in ("prot","met"):
+        status = pd.read_csv(src/"status.csv",keep_default_na=False).iloc[0].to_dict()
+        for platform in r["options"]["biom"]:
+            counts={}
+            for name in ("stress_tube","stress_random","stress_stability","stress_genetic_gain","stress_protein_drop",
+                         "stress_pathway_drop","stress_joint_tube","course_ablation","course_cox","course_discordant","course_donor"):
+                loc = src if name.startswith("course") or name=="stress_joint_tube" else src/platform
+                path = loc/(name+".csv")
+                if path.exists():
+                    dat=pd.read_csv(path,low_memory=False)
+                    if "scope" in dat and name.startswith("course"):
+                        if name=="course_cox":
+                            counts["joint_cox"]=int((dat.scope=="joint").sum())
+                        dat=dat[dat.scope==platform]
+                    counts[name]=len(dat)
+                    if "status" in dat:
+                        counts[name+"_ok"]=int(dat.status.eq("ok").sum())
+                else:counts[name]=0
+            avail=src/platform/"stress_availability.csv"
+            details=pd.read_csv(avail).status.iloc[0] if avail.exists() else "no_table"
+            if details=="no_table" and counts["stress_tube"] and counts["stress_random"]:details="ok"
+            audit.append(dict(Y=y,platform=platform,kind=status.get("kind"),depth=r["options"]["depth"],
+                              overall=status.get("status"),models=status["number_models"],behaviour_proxy=status.get("biom","not_applicable"),tail=status.get("tail","not_applicable"),assay=status.get(platform,"not_applicable"),
+                              flux=status.get("flux_status","not_applicable"),challenges=details,**counts))
             design=src/platform/"design.json"
             if design.is_file():
                 choices=json.loads(design.read_text())
@@ -324,23 +347,27 @@ def aggregate(o, out):
                 df = pd.read_csv(f, dtype=str, keep_default_na=False)
             except pd.errors.EmptyDataError:
                 continue
-            if legacy_m4 and f.parent == src:
-                df=six.without_old_m4(f.name, df)
             df["Y"] = y
             if f.parent != src:
                 df["platform"] = f.parent.name
             files.setdefault(f.name, []).append(df)
+    pd.DataFrame(audit).to_csv(out/"analysis_coverage.csv",index=False)
     for f, a in files.items():
         b = pd.concat(a, ignore_index=True)
-        if f.startswith(("proxy_","flux_")) and "p" in b:
+        if f.startswith(("proxy_","flux_","stress_","course_","biom_","four_")) and "p" in b:
             from metrics import bh
             b["q_across_requested"]=bh(pd.to_numeric(b.p,errors="coerce").fillna(1))
+        if f=="course_ablation.csv" and "attenuation_p" in b:
+            k=b["analysis"].eq("condition_on_values") | b.omit.ne("none")
+            b.loc[k,"attenuation_q"]=bh(pd.to_numeric(b.loc[k,"attenuation_p"],errors="coerce").fillna(1))
         if f.startswith("tail_") and "p" in b:
             from metrics import bh
-            use=b.scope.eq("test") if "scope" in b else pd.Series(True,index=b.index)
+            use=pd.Series(True,index=b.index)
             if "mean_source" in b:use &= b.mean_source.eq("fit")
             b["q_across_requested"]=float("nan")
             b.loc[use,"q_across_requested"]=bh(pd.to_numeric(b.loc[use,"p"],errors="coerce"))
+            if f=="tail_matches.csv":
+                b["highlight"]=b.effect_gate.eq("True") & (b.q_across_requested<.05) & (pd.to_numeric(b.RR_lo,errors="coerce")>1) if "RR_lo" in b else False
             if "exact_p" in b:
                 b["exact_q"]=bh(pd.to_numeric(b.exact_p,errors="coerce"))
         if f=="pillar_pathways.csv":
@@ -350,26 +377,6 @@ def aggregate(o, out):
         if f=="interaction_screen.csv":
             from interaction import combine
             b=combine(b)
-        if f=="interaction_joint.csv":
-            # Prespecified block across three CVD endpoints. Missing tests count as p=1.
-            import numpy as np
-            mask=b.block.eq("LE8_by_PGS")&b.partition.eq("validation")&b.Y.isin(["cvd_cad","cvd_afib","stroke_i"])
-            pv=pd.to_numeric(b.loc[mask,"p"],errors="coerce").fillna(1).sort_values()
-            b["holm_three_cvd"]=np.nan
-            if len(pv):
-                b.loc[pv.index,"holm_three_cvd"]=np.minimum(1,np.maximum.accumulate(pv.to_numpy()*(3-np.arange(len(pv)))))
-        if f == "matched_profiles.csv" and "p" in b:
-            # The original matching estimator included strata with a singleton arm.
-            # Keep its descriptive estimates but suppress their precision in the new report.
-            if "supported_strata" not in b:
-                for col in ["lower","upper","p","q"]:
-                    if col in b:b[col]=""
-                b["precision"]="legacy_descriptive_only"
-        if f == "interaction_tests.csv":
-            from metrics import bh
-
-            b["q_all_outcomes_test"] = bh(pd.to_numeric(b.p_test, errors="coerce"))
-            b["replicated_global"]=(b.q_all_outcomes_test<.05)&(pd.to_numeric(b.q_fit,errors="coerce")<.05)&b.same_direction.eq("True")
         if f in ("protein_alignment.csv","pathway_validation.csv","interaction_excess.csv","YS_pathway.csv","module_ablations.csv","marker_residual.csv","protein_adjustment.csv","interaction_absolute.csv","interaction_joint.csv","interaction_adjusted.csv",
                  "module_risk_residual.csv","group_paths.csv","paired_recovery.csv","matched_profiles.csv",
                  "profile_modules.csv","within_score_composition.csv","cross_platform.csv") and "p" in b:
@@ -389,30 +396,17 @@ def aggregate(o, out):
     if (out/"YS_pathway.csv").exists():
         from pathway import concordance
         concordance(pd.read_csv(out/"YS_pathway.csv")).to_csv(out/"pathway_agreement.csv",index=False)
-    overview = pd.concat(files["status.csv"], ignore_index=True)
-    if "primary.csv" in files:
-        overview = overview.merge(
-            pd.concat(files["primary.csv"], ignore_index=True),
-            on=["Y", "winner"],
-            how="left",
-            validate="1:1",
-        )
-    if "risk_contrasts.csv" in files:
-        ref=pd.concat(files["risk_contrasts.csv"],ignore_index=True)
-        ref=ref[ref.reference.eq("equal_pgs")][["Y","model","lower","upper"]].rename(
-            columns={"model":"winner","lower":"delta_AUC_low","upper":"delta_AUC_high"})
-        overview=overview.merge(ref,on=["Y","winner"],how="left",validate="1:1")
-    overview.to_csv(out / "overview.csv", index=False)
-    (out / "sources.json").write_text(json.dumps(sources, indent=2))
-    from tail_report import export
+    pd.concat(files["status.csv"],ignore_index=True).to_csv(out/"overview.csv",index=False)
+    (out/"sources.json").write_text(json.dumps(sources,indent=2))
+    import cvd
+    cvd.export(out,o.tables_only)
+    from report import export
     export(out,o.tables_only)
-    if not o.tables_only:
-        from submission import create
-        create(out,out)
-        from tail_report import index
-        index(out)
     import proxy_report
     proxy_report.export(out,o.tables_only)
+    if any(f.startswith(('stress_', 'course_')) for f in files):
+        import evidence
+        evidence.export(out,o.tables_only)
     from cohort import write_traits
     write_traits(o.analysis_root, codes)
     o.trait_spec = r["options"]["trait_spec"]
@@ -424,9 +418,6 @@ if __name__ == "__main__":
     if o.plan_only: raise SystemExit(0)
     if o.command=="run":
         from cohort import find_file
-        import six
-        o.m4_definition=six.DEFINITION
-        o.m4_inputs=six.inputs(o,set(DEFAULT_TRAITS)|set(o.Y)) if o.component_pgs else {}
         inp=find_file(o.data,"all")
         if not inp: raise FileNotFoundError(str(o.data/"Rdata/all.rds"))
         o.baseline_env={k:os.environ.get(k,"") for k in ("LE8_BASELINE_MED_COLUMNS","LE8_BASELINE_MAP","LE8_BASELINE_MED_FILE")}
@@ -435,11 +426,11 @@ if __name__ == "__main__":
                Path(os.environ.get("LE8_BASELINE_MED_FILE",o.data/"rap/vip.tab.gz"))]
         if o.baseline_env["LE8_BASELINE_MAP"]: paths.append(Path(o.baseline_env["LE8_BASELINE_MAP"]))
         paths += [o.data/"Rdata"/v for v in ("icd10.code0.rds","icd10.date0.rds","fod.date0.rds")]
-        for layer in o.biom:
+        for layer in set(o.biom)|{"bbc","met"}:
             f=find_file(o.data,layer+".raw") or find_file(o.data,layer)
             if f: paths.append(f)
         if o.flux!='off':paths += [o.flux_root/k for k in o.flux_inputs]
-        paths += [o.pathways]+([o.protein_scores] if o.protein_scores else [])
+        if "prot" in o.biom and o.explain!="off":paths += [o.pathways]+([o.protein_scores] if o.protein_scores else [])
         o.shared_inputs={str(p):[p.stat().st_size,p.stat().st_mtime_ns] for p in paths if p.is_file()}
     for unit in units:
         if o.command == "paper":

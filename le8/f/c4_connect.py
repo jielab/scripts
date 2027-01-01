@@ -478,6 +478,11 @@ def explain(layer, d, u, primary, opts, out, tmp, bridge, assays=None, store=Non
             extra,_=projection.paired_modules(opts,sub,rows,u,x,names,measured,discovery,evals,
                      p,labels,h1,h2,basic,tokens,shared,ref,scope,out,expected)
             bank.update(extra)
+        if getattr(opts,'extended',False):
+            import challenge
+            challenge.run_platform(layer,d,u,np.asarray(rows),x,names,bank,pd.DataFrame(allmembers),
+                                   labels,sign,opts,out)
+            challenge.stability(d,u,np.asarray(rows),x,names,bank['YS'],pd.DataFrame(allmembers),opts,out)
         store[layer]=(np.asarray(rows),bank)
     deep.molecular_check(layer,sub,rows,u,x,names,measured,discovery,evals,labels,p,
         pd.DataFrame(allmembers),modules,names_mod,expected,opts,out,shared)

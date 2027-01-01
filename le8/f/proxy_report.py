@@ -241,7 +241,7 @@ def export(out,tables_only=False):
         for r in v.query("task=='composition' and status=='ok' and panel in ['YS','both']").itertuples():
             lines.append(f'CAD {r.scope}, {r.n_pairs:,} independent pairs, assignment {r.estimate:.1%} (95% CI {r.lower:.1%} to {r.upper:.1%}). Chance is 50%.')
     v=cad('proxy_transfer')
-    if 'effect_filter' in v:
+    if 'effect_filter' in v and v.panel.eq('prot_YS').any():
         focus=v[(v.effect_filter==True)&(v.q_across_requested<.05)&(v.panel=='prot_YS')&(v['sample']=='outside_proteomics')]
         for r in focus.itertuples():
             lines.append(f'CAD {r.stratum} outside proteomics, RR {r.RR:.2f}, absolute difference {100*r.RD:.1f} percentage points. See all paired contrasts and intervals in Proxy.xlsx.')
@@ -260,4 +260,4 @@ def export(out,tables_only=False):
     section='<h2>Molecular profiles and landmark validation</h2><a href="Proxy.xlsx">Proxy.xlsx</a>'+''.join('<p>'+escape(t)+'</p>' for t in lines[1:])
     for k in figs:section+=f'<p><a href="{k}.pdf">PDF</a> · <a href="{k}.svg">SVG</a></p><img src="{k}.svg">'
     s=html.read_text()
-    html.write_text(s.replace('</h1>','</h1>'+section,1))
+    html.write_text(s+section)
