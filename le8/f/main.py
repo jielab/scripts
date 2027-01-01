@@ -72,7 +72,21 @@ def options():
         ("modules", 6, "modules per panel"),
     ]:
         p.add_argument("--" + key, type=int, default=n, help=desc)
+    p.add_argument("--pgs-panel",choices=["auto","compact","all"],default="auto")
+    p.add_argument("--flux",choices=["auto","off","required"],default="auto")
+    p.add_argument("--flux-root",type=Path)
     o = p.parse_args()
+    o.flux_root=(o.flux_root or o.analysis_root.parent/"flux").resolve()
+    o.flux_inputs={}
+    if o.flux!="off":
+        for subdir in ("main/data",""):
+            root=o.flux_root/subdir
+            if (root/"cohort.sqlite").is_file():
+                o.flux_root=root
+                for name in ("cohort.sqlite","meta.json"):
+                    f=root/name
+                    if f.is_file():o.flux_inputs[name]=[f.stat().st_size,f.stat().st_mtime_ns]
+                break
     o.cojo_root=o.cojo_root.resolve()
     o.pathways=o.pathways.resolve()
     if o.protein_scores:o.protein_scores=o.protein_scores.resolve()
@@ -84,7 +98,7 @@ def options():
     # Old CLI invocations should receive the same unconditional behavior.
     if o.explain == "auto":
         o.explain = "always"
-    o.assay_policy = "all_incident_outcomes_v2"
+    o.assay_policy = "paired_plasma_flux_v3"
     o.genes = o.genes or o.Y
     if set(o.genes)!=set(o.Y):
         p.error("--pgs, if supplied, must name exactly the selected outcomes. Each analysis uses only its own score.")
@@ -178,6 +192,7 @@ def analyze(o, y, out, tmp):
     if not continuous and not o.check_only:
         bridge={}
         assays={}
+        store={}
         if sparse and o.explain != "off" and d.role.eq("fit").sum() >= 200:
             u=derive(d,basic,scores,pgs,y)
         for layer in o.biom:
@@ -195,15 +210,24 @@ def analyze(o, y, out, tmp):
                 # because a platform's optional input export failed.
                 panel = temp / "results"
                 try:
-                    info[layer] = explain(layer, d, u, expected, o, panel, temp, bridge, assays)
+                    info[layer] = explain(layer, d, u, expected, o, panel, temp, bridge, assays, store)
                     panel.rename(out / layer)
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                     info[layer] = "failed_" + type(exc).__name__
                     info["status"] = "sparse_endpoint_platform_error" if sparse else "risk_complete_platform_error"
                     bridge.pop(layer,None)
                     assays.pop(layer,None)
+                    store.pop(layer,None)
                     traceback.print_exc()
+        import identity, dynamics
+        covered=store.pop("_covered",None)
+        innovations=identity.finish(d,u,store,out,o.seed)
         if not sparse:
+            import transfer
+            transfer.run(d,u,store,out,o.seed,covered)
+        store.clear()
+        if not sparse:
+            info['flux_status']=dynamics.run(o,y,d,u,innovations,out)
             tails.incremental(d,u,out,assays)
         if len(o.biom)==2:
             info["cross_platform"]=cross_platform(bridge,d,out)
@@ -268,7 +292,7 @@ def aggregate(o, out):
             "trees",
             "budget",
             "modules",
-            "assay_policy",
+            "assay_policy","pgs_panel","flux","flux_root","flux_inputs",
             "explain",
             "biom",
         ]
@@ -308,6 +332,9 @@ def aggregate(o, out):
             files.setdefault(f.name, []).append(df)
     for f, a in files.items():
         b = pd.concat(a, ignore_index=True)
+        if f.startswith(("proxy_","flux_")) and "p" in b:
+            from metrics import bh
+            b["q_across_requested"]=bh(pd.to_numeric(b.p,errors="coerce").fillna(1))
         if f.startswith("tail_") and "p" in b:
             from metrics import bh
             use=b.scope.eq("test") if "scope" in b else pd.Series(True,index=b.index)
@@ -384,6 +411,8 @@ def aggregate(o, out):
         create(out,out)
         from tail_report import index
         index(out)
+    import proxy_report
+    proxy_report.export(out,o.tables_only)
     from cohort import write_traits
     write_traits(o.analysis_root, codes)
     o.trait_spec = r["options"]["trait_spec"]
@@ -409,6 +438,7 @@ if __name__ == "__main__":
         for layer in o.biom:
             f=find_file(o.data,layer+".raw") or find_file(o.data,layer)
             if f: paths.append(f)
+        if o.flux!='off':paths += [o.flux_root/k for k in o.flux_inputs]
         paths += [o.pathways]+([o.protein_scores] if o.protein_scores else [])
         o.shared_inputs={str(p):[p.stat().st_size,p.stat().st_mtime_ns] for p in paths if p.is_file()}
     for unit in units:

@@ -217,7 +217,12 @@ def create(src,out):
     if 'test_R2' in overview:
         lines+=['','## Continuous traits · held-out R²','']
         for r in overview.dropna(subset=['test_R2']).itertuples():
-            lines.append(f"- {r.Y} ({int(r.n):,})  {r.equal_pgs_R2:.4f} → {r.test_R2:.4f}.")
+            if 'R2' in six:
+                z=six[six.Y.eq(r.Y)].set_index('id')
+                if {'M3','M6'}<=set(z.index):
+                    lines.append(f"- {r.Y} (test n={int(z.loc['M6','N']):,}) M3 {z.loc['M3','R2']:.4f} → M6 {z.loc['M6','R2']:.4f}.")
+                    continue
+            lines.append(f"- {r.Y} (cohort n={int(r.n):,}) mean + PGS {r.equal_pgs_R2:.4f} → core {r.test_R2:.4f}.")
     lines+=['',*extensions]
     (out/'Results.md').write_text('\n'.join(lines)+'\n')
     (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>LE8 | YGB</title><style>body{font:16px system-ui;color:#14384f;max-width:980px;margin:32px auto}img{width:98%}a{color:#087e73}td,th{padding:6px}</style><h1>LE8 and polygenic risk</h1>'+

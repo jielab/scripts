@@ -34,7 +34,7 @@ def run(b):
     # A COJO-only R2 job must ignore optional external weights even when present.
     (b/'inputs').mkdir()
     (b/'inputs/weights.tsv').write_text('unused\n')
-    cmd=[str(root/'pQTL.sh'),'r2','--primary','cojo','--submit','local','--data',str(D),'--engine','python',
+    cmd=[str(root/'1.pQTL.sh'),'r2','--primary','cojo','--submit','local','--data',str(D),'--engine','python',
         '--inputs',str(b/'inputs'),'--cojo-root',str(p),'--min-measured','2','--cores','2','--analysis-root',str(b/'result')]
     out=b/'result/1.pQTL'
     for arguments,pre in [(['--protein','ABO'],'Subset_'),([],'')]:

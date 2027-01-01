@@ -347,7 +347,7 @@ def prepare(opt, y, output, tmp):
     return d, basics, scores, pgs
 
 
-def load_biom(root, layer, d, tmp):
+def load_biom(root, layer, d, tmp,coverage=False):
     raw = find_file(root, layer + ".raw")
     path = raw or find_file(root, layer)
     if not path:
@@ -385,5 +385,9 @@ def load_biom(root, layer, d, tmp):
         arr[arr < 0] = np.nan
     keep = np.isfinite(arr).mean(1) >= 0.7
     rows = np.flatnonzero(ok)[keep]
-    return rows, arr[keep], np.array(names), path.name
+    result=rows, arr[keep], np.array(names), path.name
+    if coverage:
+        # Count even partially assayed people when excluding proteomics families.
+        return (*result,np.flatnonzero(ok)[np.isfinite(arr).any(axis=1)])
+    return result
 

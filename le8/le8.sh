@@ -12,6 +12,11 @@ LE8 | Same score, different profiles | YGB GRCh38
   --traits CSV, --Y CSV            Default (one matching PGS per trait)
     ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,dementia,edu,gout,height,mdd,poag,ra,stroke_i,t2dm,uc
   --protein-source cojo|OmicsPred|OOF|FinnGen|off   Paired explanations [cojo]
+  --pgs-panel auto|compact|all      auto scans all scored proteins in CAD and compact in others
+                                   compact = original YS, NG reference and 3 named candidates
+  --flux auto|off|required         auto looks for prior event histories for CAD, AF and stroke
+                                   required insists on dated events for each requested disease
+  --flux-root DIR                   analysis/flux or its main/data directory
   --cojo-root DIR                  Protein PGS root [DIR_GWAS/prot/common]
   --protein-scores FILE            External pPGS wide TSV[.gz] with eid + protein columns
   --pathways GMT[.gz]              Offline human Reactome GMT included

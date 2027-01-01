@@ -87,12 +87,10 @@ def export(out,tables):
 def index(out):
     if not (out/'Tail.xlsx').is_file():return
     val=lambda x:f'{100*x:.2f}%' if pd.notna(x) else 'unavailable'
-    notes=['## Tail assessment','At least two components scoring zero, held-out estimates. See Tail.xlsx for matching, sparse cells, model checks and uncertainty.']
-    for r in pd.read_csv(out/'tail_two_zero.csv').itertuples():
-        notes.append(f'- {r.Y} | {r.events} events in {r.n} flagged. Coverage {val(r.coverage)}, risk {val(r.PPV)}, recall {val(r.recall)} ({r.status}).')
+    notes=['## Tail assessment','All measured tails, matching estimates and uncertainty are in Tail.xlsx. Descriptive highlights require a risk ratio of at least 1.5 and a difference of at least ten percentage points.']
     if (out/'tail_P95.csv').exists():
         notes+=['','## Upper tails with LE8 at or above its fit mean','Held-out group compared with all test participants. See masked_pairs for the matched contrast.']
-        for r in pd.read_csv(out/'tail_P95.csv').query("measure in ['BMI','LDL','BP','SBP','DBP']").itertuples():
+        for r in pd.read_csv(out/'tail_P95.csv').query("vs_population >= 1.5 and risk - population_risk >= 0.10").itertuples():
             rr=f'{r.vs_population:.2f}' if pd.notna(r.vs_population) else 'unavailable'
             notes.append(f'- {r.Y} | {r.measure} | {r.n}/{r.tail_n} ({val(r.share_at_or_above_mean)}) at or above mean LE8. Risk {val(r.risk)} vs {val(r.population_risk)}, ratio {rr} ({r.status}).')
     with (out/'Results.md').open('a') as f:f.write('\n'+'\n'.join(notes)+'\n')

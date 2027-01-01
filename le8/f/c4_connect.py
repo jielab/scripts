@@ -295,9 +295,11 @@ def profile_matches(d, u, rows, train, test, scores, labels, out, seed, k):
     pd.DataFrame(ans).to_csv(out / "matched_profiles.csv", index=False)
 
 
-def explain(layer, d, u, primary, opts, out, tmp, bridge, assays=None):
+def explain(layer, d, u, primary, opts, out, tmp, bridge, assays=None, store=None):
     out.mkdir(exist_ok=True)
-    rows, raw, names, source = load_biom(opts.data, layer, d, tmp)
+    rows, raw, names, source, covered = load_biom(opts.data, layer, d, tmp,coverage=True)
+    if layer=="prot" and store is not None:
+        store["_covered"]=covered
     sub = d.iloc[rows].reset_index(drop=True)
     code = sub.role_code.to_numpy()
     discovery = code < 300
@@ -466,8 +468,19 @@ def explain(layer, d, u, primary, opts, out, tmp, bridge, assays=None):
     bridge[layer]=(held,np.asarray(names_mod)[chosen],target[:,chosen],gen[:,chosen])
     import deep
     expected=None if primary is None else pd.Series(primary,index=np.flatnonzero(d.role.eq("test").to_numpy())).loc[held].to_numpy()
+    shared=None
+    if store is not None:
+        bank={key:modules[:,slice_].astype('float32') for key,slice_ in ranges.items()
+              if key in ('YS','NS','YS_blind','YSP')}
+        if layer=='prot' and opts.protein_source!='off':
+            import projection
+            tokens,shared,ref,scope=projection.score_panel(opts,opts.endpoint['trait'],sub,names,names[sets['YS']])
+            extra,_=projection.paired_modules(opts,sub,rows,u,x,names,measured,discovery,evals,
+                     p,labels,h1,h2,basic,tokens,shared,ref,scope,out,expected)
+            bank.update(extra)
+        store[layer]=(np.asarray(rows),bank)
     deep.molecular_check(layer,sub,rows,u,x,names,measured,discovery,evals,labels,p,
-        pd.DataFrame(allmembers),modules,names_mod,expected,opts,out)
+        pd.DataFrame(allmembers),modules,names_mod,expected,opts,out,shared)
     if primary is None:
         return "recovery_only_sparse_risk_endpoint"
     expected=pd.Series(primary,index=np.flatnonzero(d.role.eq("test").to_numpy())).loc[held].to_numpy()

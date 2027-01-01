@@ -43,7 +43,7 @@ def score_sources(opts,tokens,ids):
     return {k:z[k].to_numpy(float) for k in tokens if k in z}
 
 def molecular_check(layer,sub,rows,u,x,names,measured,train,test,labels,p,members,modules,
-                    modnames,expected,opts,out):
+                    modnames,expected,opts,out,shared_scores=None):
     ix={k:j for j,k in enumerate(names)}
     held=sub.loc[test]
     group=held.group.to_numpy()
@@ -147,7 +147,7 @@ def molecular_check(layer,sub,rows,u,x,names,measured,train,test,labels,p,member
         markers.append(entry)
     write(markers,out,'marker_residual')
     adjust=[];tokens=[symbol(k) for k in candidates]
-    scores=score_sources(opts,tokens,pd.Index(sub.eid.astype(str)))
+    scores=shared_scores if shared_scores is not None else score_sources(opts,tokens,pd.Index(sub.eid.astype(str)))
     for j,(token,k) in enumerate(zip(tokens,candidates)):
         rec=dict(feature=k,source=opts.protein_source,status='missing_score',p=np.nan,
             discovery_overlap_possible=opts.protein_source=='cojo')
