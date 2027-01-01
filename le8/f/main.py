@@ -387,7 +387,7 @@ def aggregate(o, out):
         b[["Y"] + [k for k in b if k != "Y"]].to_csv(out / f, index=False)
     if (out/"pillar_edges.csv").exists() and (out/"module_members.csv").exists():
         import linkage
-        qdir=o.analysis_root/'1.pQTL'
+        qdir=o.analysis_root/'0.pgs'
         target=linkage.crosswalk(pd.read_csv(out/'pillar_edges.csv'),pd.read_csv(out/'module_members.csv'),qdir)
         if len(target):
             target.to_csv(out/'protein_crosswalk.csv.gz',index=False)

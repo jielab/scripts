@@ -161,7 +161,7 @@ def publication_lock(root, project, unit):
     folder.mkdir(mode=0o700, exist_ok=True)
     key = (str(root) + "\0" + unit).encode("utf-8")
     slot = int.from_bytes(hashlib.sha256(key).digest()[:7], "big")
-    if unit == "1.pQTL":
+    if unit == "0.pgs":
         old = root / unit / ".lock"
     with (folder / "le8").open("a+b") as handle:
         fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, slot, os.SEEK_SET)

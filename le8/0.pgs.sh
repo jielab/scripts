@@ -6,16 +6,16 @@ export PYTHONDONTWRITEBYTECODE=1
 if (( $# == 0 )) || [[ $1 == -h || $1 == --help ]]; then
   cat <<'HELP'
 YGB | Fusco et al., Nature Genetics (2026) | Fig2–6 and source workbooks
-  ./1.pQTL.sh plot                             Refresh figures from workbooks, no RDS
-  ./1.pQTL.sh r2 --primary cojo                R2 from local protein PGS only
-  ./1.pQTL.sh r2 --primary cojo --protein ABO  Subset_R2.xlsx for one protein
-  ./1.pQTL.sh run --primary cojo               R2 and Fig2–6, LSF queue 38, 24 cores
-  ./1.pQTL.sh run --primary cojo --plan-only   Show inputs, endpoints and job
-  ./1.pQTL.sh check --primary cojo             Inspect local paths and dependencies
-  ./1.pQTL.sh run -h                           Show all options
+  ./0.pgs.sh plot                             Refresh figures from workbooks, no RDS
+  ./0.pgs.sh r2 --primary cojo                R2 from local protein PGS only
+  ./0.pgs.sh r2 --primary cojo --protein ABO  Subset_R2.xlsx for one protein
+  ./0.pgs.sh run --primary cojo               R2 and Fig2–6, LSF queue 38, 24 cores
+  ./0.pgs.sh run --primary cojo --plan-only   Show inputs, endpoints and job
+  ./0.pgs.sh check --primary cojo             Inspect local paths and dependencies
+  ./0.pgs.sh run -h                           Show all options
   --primary auto|cojo|OmicsPred|OOF           Default: cojo
   --submit auto|local|hpc                     Default: auto
-Results: DIR_ANALYSIS/le8/1.pQTL/     Inputs: DIR_GWAS/prot/pQTL/ or --inputs
+Results: DIR_ANALYSIS/le8/0.pgs/     Inputs: DIR_GWAS/prot/pQTL/ or --inputs
 COJO: DIR_GWAS/prot/common/ABO/pgs/cojo/ABO.cojo.pgs.gz
 CSx:  DIR_GWAS/main/common/ad/pgs/csx/ad.csx.pgs.gz
 An endpoint CSx score cannot substitute for a protein pPGS.

@@ -17,8 +17,8 @@ def probe(root, unit, expected):
 def test():
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw) / "le8"
-        (root / "1.pQTL").mkdir(parents=True)
-        for key in ["ad", "cvd_cad", "paper", "1.pQTL"]:
+        (root / "0.pgs").mkdir(parents=True)
+        for key in ["ad", "cvd_cad", "paper", "0.pgs"]:
             with publication_lock(root, "le8", key):
                 probe(root, key, 7)
                 probe(root, "t2dm", 0)
@@ -26,7 +26,7 @@ def test():
         assert not list(root.rglob("*lock"))
         assert list((root.parent / ".locks").iterdir()) == [root.parent / ".locks/le8"]
         for unit, old in [("ad", root / ".ad.lock"), ("paper", root / ".paper.lock"),
-                          ("1.pQTL", root / "1.pQTL/.lock")]:
+                          ("0.pgs", root / "0.pgs/.lock")]:
             with old.open("wb") as fp:
                 fcntl.flock(fp, fcntl.LOCK_EX)
                 probe(root, unit, 7)
