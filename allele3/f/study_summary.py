@@ -307,8 +307,8 @@ def html_table(rows, fields):
 def run(args):
     root=Path(args.analysis_dir)
     files={
-        'occupancy':root/'gnomad_scan/occupancy_thresholds.tsv',
-        'singletons':root/'gnomad_scan/singleton_sensitivity.tsv',
+        'occupancy':__import__('product_paths').defaults()['detailed']/'occupancy_thresholds.tsv',
+        'singletons':__import__('product_paths').defaults()['detailed']/'singleton_sensitivity.tsv',
         'nominated':root/'hotspots/windows.nominated_windows.tsv',
         'selected':root/'hotspots/characterize.selected_windows.tsv',
         'matches':root/'hotspots/characterize.window_matches.tsv',

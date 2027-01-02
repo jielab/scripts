@@ -7,6 +7,8 @@ case ${1:-} in
 Compare two GRCh38 PLINK 2 datasets by chromosome. Inputs are read-only.
 
 Usage:
+  ./compare.sh --chr autosome,X,XY [--plan-only]
+    LSF per chromosome, imp (new) vs imp.2 (lift), analysis/gen/compare/chr*.*
   ./compare.sh run|impute|phase|pfile|sites [options]
 
 Modules:
@@ -45,6 +47,48 @@ Examples:
   ./compare.sh pfile --chr 22 --dir-a "$G/imp" --dir-b "$G/imp.LIFT" \
     --dir-out /work/sph-huangj/analysis/gen/compare/chr22 --plan-only
 HELP
+        exit 0 ;;
+    --chr)
+        [[ $# == 2 || ( $# == 3 && $3 == --plan-only ) ]] || {
+            echo 'Usage: compare.sh --chr LIST [--plan-only]' >&2; exit 2
+        }
+        base=/work/sph-huangj
+        data=$base/data/gen/ygb/38
+        out=$base/analysis/gen/compare
+        # Reuse the PFILE input checks, resource requests and worker manifests.
+        report=$(bash "${BASH_SOURCE[0]}" pfile --chr "$2" --strict --force \
+            --dir-a "$data/imp" --dir-b "$data/imp.2" --dir-out "$out" \
+            --submit hpc --plan-only)
+        echo "$report"
+        plan=${report##*Plan: }
+        [[ $plan == "$out"/jobs/*/plan.json && -f $plan ]] || exit 1
+        jobs=${plan%/*}
+        for cmd in "$jobs"/chr*.cmd; do
+            name=${cmd##*/}
+            name=${name%.cmd}
+            [[ $name =~ ^chr([1-9]|1[0-9]|2[0-2]|X|XY)$ ]] || exit 1
+            grep -q '^exec .* worker ' "$cmd"
+            sed -i -e "s|^#BSUB -oo .*|#BSUB -oo \"$out/$name.%J.log\"|" \
+                -e "s|^#BSUB -eo .*|#BSUB -eo \"$out/$name.%J.err\"|" \
+                -e 's/^exec //' "$cmd"
+            printf 'cd %q\nname=%q\n' "$out" "$name" >> "$cmd"
+            cat >> "$cmd" <<'WORKER'
+for suffix in summary.tsv maf.tsv variants.tsv.gz samples.tsv.gz qc.json; do
+    src="main/$name/$suffix"
+    dst="$name.$suffix"
+    if [[ ! $src -ef $dst ]]; then
+        ln "$src" "$dst.$LSB_JOBID.tmp"
+        mv -Tf "$dst.$LSB_JOBID.tmp" "$dst"
+    fi
+done
+WORKER
+            bash -n "$cmd"
+        done
+        if [[ ${3:-} == --plan-only ]]; then exit 0; fi
+        for cmd in "$jobs"/chr*.cmd; do
+            echo "Submitting ${cmd##*/}"
+            bsub < "$cmd" | tee -a "$jobs/submitted.log"
+        done
         exit 0 ;;
     run) mode=impute ;;
     phase|impute|pfile|sites) mode=$1 ;;

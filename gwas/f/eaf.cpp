@@ -257,13 +257,33 @@ struct Sentinels {
         if(pos==it->second.p38)current.insert(it->first);
     }
 };
-static void transform(char** v) {
+static void transform(char** v,const char* prior) {
     // input, stats, mask, cache, chromosomes, round, strand, write, PAR bounds
     Reader src(v[2]);string root=v[5],available=","+string(v[6])+",";
     bool format=string(v[7])=="1", forward=string(v[8])=="forward",write=string(v[9])=="1";
     PAR par(v+10);
     Mask mask(v[4]);
     map<string,unique_ptr<Cursor>> refs;
+    unique_ptr<Reader> ranges;
+    long long first=0,last=0;
+    auto advance_range=[&](){
+        string line;
+        if(!ranges->next(line)){first=0;return;}
+        Row fields;split(line,fields);
+        need(fields.size()==3,"Invalid YGB mask");
+        auto kind=fields[2];
+        need(kind=="REF"||kind=="ALT"||kind=="LIFT_REF"||kind=="LIFT_ALT","Unknown proxy type");
+        first=integer(fields[0]);
+        need(first>last,"Overlapping YGB mask");
+        last=integer(fields[1]);
+        need(last>=first,"Invalid YGB mask interval");
+    };
+    if(prior){
+        ranges=make_unique<Reader>(prior);
+        string header;
+        need(ranges->next(header)&&header=="FIRST_ROW\tLAST_ROW\tYGB_EA","Invalid proxy header");
+        advance_range();
+    }
     Counts qc;
     string head,line;
     need(src.next(head),"Empty GWAS");
@@ -293,7 +313,13 @@ static void transform(char** v) {
         builds.see(r[snp],ch,pos);
         if(ch=="X"&&par.contains(pos))ch="XY";
         string val,code;
-        bool absent=missing(r[f]);
+        bool replace=first && n>=first;
+        if(replace){
+            need(!missing(r[f]),"Proxy mask points to missing EAF");
+            ++qc["replaced"];
+            if(n==last)advance_range();
+        }
+        bool absent=replace||missing(r[f]);
         if(absent) {
             ++qc["missing_before"];
             string ea=upper(r[e]),nea=upper(r[b]),why;
@@ -309,7 +335,10 @@ static void transform(char** v) {
                 why=ptr->query(pos,ea,nea,val);
             }
             ++qc[why];
-            if(val.empty())++qc["remaining"];
+            if(val.empty()){
+                ++qc["remaining"];
+                if(replace)val="NA";
+            }
             else {
                 ++qc["filled"];code=why;
                 if(legacy>=0)throw runtime_error("Existing EAF_STATUS conflicts with YGB proxy. Reformat this annotated GWAS from raw.");
@@ -340,6 +369,7 @@ static void transform(char** v) {
             cout<<'\n';
         }else cout<<line<<'\n';
     }
+    need(!first,"Proxy mask extends beyond GWAS");
     need(n>0,"No GWAS rows");qc["total"]=n;
     qc["hits37"]=builds.old.size();qc["hits38"]=builds.current.size();
     mask.close(n);
@@ -348,7 +378,7 @@ static void transform(char** v) {
 int main(int argc,char** argv){
     ios::sync_with_stdio(false);cin.tie(nullptr);
     try {
-        if(argc==14&&string(argv[1])=="transform")transform(argv);
+        if((argc==14||argc==15)&&string(argv[1])=="transform")transform(argv,argc==15?argv[14]:nullptr);
         else throw runtime_error("Invalid eaf arguments");
         cout.flush();need(bool(cout),"Output write failed");
     }catch(const exception& e){cerr<<"YGB EAF: "<<e.what()<<'\n';return 1;}

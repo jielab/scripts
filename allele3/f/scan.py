@@ -1531,7 +1531,10 @@ def _scan_task(task):
     """Serialize identical shared-cache shards across distinct output folders."""
     target = Path(task[1])
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.with_name(target.name + ".lock").open("a") as lock:
+    from product_paths import support
+    lock_dir = support(target.parent, 'qc') or target.parent
+    lock_dir.mkdir(parents=True,exist_ok=True)
+    with (lock_dir / (target.name + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return _scan_task_locked(task)
 
@@ -1742,7 +1745,8 @@ def run_scan(a, options):
         if old["signature"] != signature:
             raise ValueError("Inputs, scan options or code differ from this output. Use a new --dir-out; old results are preserved.")
     elif any(out.iterdir()):
-        unexpected = [p.name for p in out.iterdir() if p.name != ".allele3.lock" and not (p.name in {"jobs", "logs"} and p.is_dir())]
+        unexpected = [p.name for p in out.iterdir() if p.name != ".allele3.lock" and not (p.name in {"jobs", "logs"} and p.is_dir())
+                      and not (p.name in {"metadata","qc","tmp"} and p.is_dir() and not any(p.iterdir()))]
         if unexpected:
             raise ValueError(f"Output is not an empty local-workflow directory: {out}; choose a new --dir-out")
     cache = out / "shards"
@@ -1804,7 +1808,10 @@ def main_modern(argv=None):
         return 0
     out = Path(a.out).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    with (out / ".allele3.lock").open("w") as lock:
+    from product_paths import support
+    lock_dir = support(out,'qc') or out
+    lock_dir.mkdir(parents=True,exist_ok=True)
+    with (lock_dir / ".allele3.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
@@ -2165,7 +2172,10 @@ def prepare_joined_cache(path, directory):
     if (d/'manifest.json').exists():
         return validate_existing_joined_cache(path, d)
     d.mkdir(parents=True,exist_ok=True)
-    with (d/'.lock').open('a') as lock:
+    from product_paths import support
+    lock_dir=support(d,'qc') or d
+    lock_dir.mkdir(parents=True,exist_ok=True)
+    with (lock_dir/'.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         source=fingerprint(path); marker=d/'manifest.json'
         if marker.exists():

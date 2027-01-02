@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+export WORKFLOW_NEEDS_R=0
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
 
 # Public help returns before runtime setup, input access or job submission.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

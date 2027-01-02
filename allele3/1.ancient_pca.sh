@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../0f" && pwd)/output_dirs.sh"
 script_output_directory_args "${BASH_SOURCE[0]}" "$@" || { return 2 2>/dev/null || exit 2; }
 set -- "${SCRIPT_OUTPUT_DIRECTORY_ARGS[@]}"

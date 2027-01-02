@@ -218,10 +218,44 @@ def anchor_counts(reader, index, pvar, samples, ages, anc, mod, ref, need_reich)
     return safe, pd.DataFrame(series), pd.DataFrame(status), pd.DataFrame(regional)
 
 
+def marker_selection(a,tmp,index,reader,modern):
+    """Reproduce the eligible X rows used by study2024 without a dependency on Reich LD."""
+    import history as hist
+    import allele_measurement as am
+    if not a.selection.is_file() or modern.sum()!=503:return None
+    hits=defaultdict(list)
+    hist.pub_stats(a.selection,tmp,hits)
+    # Same pre-clumping eligibility as history.extended. The comparison uses
+    # all eligible rows, never lead status or a potentially stale Reich result.
+    rows=[]
+    for chrom in sorted({"chr"+str(v[1]) for v in OTHER.values()}):
+        wanted={v[2] for v in OTHER.values() if "chr"+str(v[1])==chrom}
+        high=hits[chrom]
+        loc=hist.lookup(index/(chrom+".hq"),{x[0] for x in high})
+        used=set()
+        for pos,r,b,rs,x in high:
+            if len(r)!=1 or len(b)!=1 or r not in "ACGT" or b not in "ACGT":continue
+            matches=[z for z in loc[pos] if z[1]==r and z[2]==b]
+            if len(matches)!=1 or matches[0][0] not in wanted:continue
+            q,_,_,j=matches[0]
+            if j in used:raise ValueError("Repeated LD candidate")
+            used.add(j)
+            dosage=am.read_counted_dosage(reader,dict(status="assayed_pass",mode="pgen_allele",
+                      pvar_index=j,allele_idx=1),len(modern))[modern]
+            if (dosage<0).any() or dosage.std()==0:continue
+            rows.append(dict(chrom=chrom,pos38=q,REF=r,ALT=b,X=x))
+    return pd.DataFrame(rows) if rows else None
+
+
 def from_pgen(a, tmp, ref, need_reich):
     import history as hist
     from rank_gradient import compile_gradient
     import allele_measurement as am
+    if a.prefix.name=="ancient" and (a.prefix.parent/"ancient.prepare.inprogress").exists():
+        raise RuntimeError("Ancient panel incomplete. Finish 0.split_ancient.sh run first.")
+    if Path(str(a.prefix)+".prepare.json").is_file():
+        from analysis_integrity import require_prepared_panel
+        require_prepared_panel(a.prefix)
     import pgenlib  # fail before the HQ scan if the environment is incomplete
     if not a.metadata.is_file() and not a.manual_meta and a.xlsx.is_file():
         from evolve import prepare_metadata
@@ -261,6 +295,8 @@ def from_pgen(a, tmp, ref, need_reich):
             windows = check_counts(pd.read_table(tmp/"Reich479Windows.tsv"))
             if (tmp/"ReichLD.tsv").is_file():
                 ld = pd.read_table(tmp/"ReichLD.tsv")
+        else:
+            ld=marker_selection(a,tmp,index,reader,mod)
     return y, windows, leads, counts, ld, (markers,regional)
 
 

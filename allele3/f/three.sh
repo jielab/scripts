@@ -5,7 +5,7 @@ help_three() {
 cat <<'EOF'
 allele3  |  GRCh38   •   fixed non-reference ranks by modern frequency
   ./allele3.sh run                H1 antiquity and rebound, H2 affinity, H3 genomic context
-  ./allele3.sh check              Check input presence without submitting
+  ./allele3.sh check              Read-only check of inputs, scan receipts and shard sizes
   ./allele3.sh archive --source-data DIR   Reanalyse paper/Source_Data CSVs only
   ./allele3.paper.sh run          Figures, TSVs, Source_Data and Results.md
   ./allele3.paper.sh run --source-data DIR  Regenerate from prior paper exports
@@ -14,9 +14,11 @@ allele3  |  GRCh38   •   fixed non-reference ranks by modern frequency
   ./4.avi_scan.sh scores --targets FILE   Get base-specific Atlas scores for chrom,pos TSV
   ./allele3.sh legacy run         Optional earlier supplementary analyses
   ./allele3.sh legacy -h          Original module listing
-  ./0.replicate.sh run            Paper controls under analysis/allele5/0.replicate
+  ./0.replicate.sh run            Paper controls under analysis/allele3/0.replicate
 
 Options
+Durable GRCh38 stores: data/annot/allele3/38/{2.herv_scan,3.allele3_scan,4.avi_scan}.
+Keep the whole directory. Rebuilding analysis/allele3 does not require a new scan.
   --analysis-root DIR             Default analysis/allele3
   --out DIR                       Default main/three/results or paper
   --results DIR                   Input to the paper command
@@ -27,7 +29,9 @@ Options
   --chroms autosome|1,2,...       Partial runs get separate output directories
   --cores N --queue 38 --wait TRUE|FALSE --submit auto|local|hpc
   --replace TRUE|FALSE --python PATH --plan-only
-Use --wait TRUE when chaining submitted commands. Reusable chromosome scans are checked.
+HPC run submits allele3.prepare, allele3.chr1 through allele3.chr22, then allele3.merge.
+--cores sets preparation/merge slots (4) and local parallelism. A scan uses one slot.
+--plan-only previews the graph. --wait TRUE waits for the checked merge before returning.
 EOF
 }
 if [[ $# == 0 ]]; then help_three; exit 0; fi
@@ -44,6 +48,7 @@ while (($#));do
         --wait) waitjob=${2^^};shift 2 ;;
         --python) py=${2:?};shift 2 ;;
         --dry-run|--plan-only) plan=1;args+=(--plan-only);shift ;;
+        --source-data) if [[ $action == run ]];then action=archive;fi; args+=("$1" "${2:?}");shift 2 ;;
         --analysis-root) export ALLELE_ANALYSIS_ROOT=$(realpath -m -- "${2:?}");args+=("$1" "$ALLELE_ANALYSIS_ROOT");shift 2 ;;
         --out|--dir-out) args+=(--out "${2:?}");shift 2 ;;
         *) args+=("$1");shift ;;
@@ -62,11 +67,15 @@ if [[ $action == check || $plan == 1 ]] && ! command -v "$py" >/dev/null; then p
 py=$(command -v -- "$py") || { echo 'Use --python for the scientific interpreter.' >&2;exit 2; }
 cmd=("$py" -u "$root/f/three.py" "$action" --cores "$cores" "${args[@]}")
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg
+if [[ $action == run && $submit == hpc && -z ${LSB_JOBID:-} ]]; then
+    exec "${cmd[@]}" --lsf --queue "$queue" --wait "$waitjob"
+fi
 if [[ $plan == 1 || $action == check || $submit == local || -n ${LSB_JOBID:-} ]]; then exec "${cmd[@]}";fi
 command -v bsub >/dev/null || { echo 'Load LSF or use --submit local.' >&2;exit 2; }
 log="$ALLELE_ANALYSIS_ROOT/jobs/three/logs"
 mkdir -p "$log"
-opt=(-J "allele3.$action" -q "$queue" -n "$cores" -R 'span[hosts=1]' -oo "$log/$action.%J.log" -eo "$log/$action.%J.err")
+jobname="allele3.$action"
+opt=(-J "$jobname" -q "$queue" -n "$cores" -R 'span[hosts=1]' -oo "$log/$action.%J.log" -eo "$log/$action.%J.err")
 if [[ $waitjob == TRUE ]];then opt+=(-K);fi
 {
     printf '#!/usr/bin/env bash\nset -euo pipefail\ncd -- %q\n' "$PWD"

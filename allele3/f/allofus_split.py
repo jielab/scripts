@@ -312,6 +312,40 @@ def finalize(a):
     return result
 
 
+def reusable_sites(a):
+    """Validate published outputs independently of the disposable analysis folder."""
+    if a.replace!='FALSE':return False
+    path=a.out/'manifest.json'
+    if not path.is_file():return False
+    try:
+        m=json.loads(path.read_text())
+        sig=m['signature']
+        if (m['status']!='complete' or m['build']!='GRCh38' or sig['version']!=VERSION
+                or not sig['schema'] or sig['source']['path']!=str(a.source)):
+            return False
+        if a.source.exists() and identity(a.source)!=sig['source']:return False
+        records=m['files']
+        names={r['chrom'] for r in records}
+        if len(names)!=len(records) or not {'chr'+str(c) for c in range(1,23)} <= names:return False
+        if m['source_rows']!=sum(r['rows'] for r in records):return False
+        for r in records:
+            c=r['chrom']
+            if not re.fullmatch(r'chr(?:[1-9]|1[0-9]|2[0-2]|X|XY|Y|M)',c):return False
+            if r['signature']!=sig or r['rows']<=0:return False
+            for key,suffix in [('vcf','.vcf.bgz'),('index','.vcf.bgz.tbi')]:
+                if r[key]['name']!=c+suffix or r[key]['identity']['size']<=0:return False
+            if not valid_file(a.out,r):return False
+    except (KeyError,OSError,TypeError,ValueError):
+        return False
+    if not a.plan_only:
+        for r in records:write_json(a.runtime/'qc'/(r['chrom']+'.json'),r)
+        write_json(a.runtime/'qc/reused.json',dict(manifest=identity(path),chromosomes=len(names),
+                   source_checked=a.source.is_file(),rows=m['source_rows']))
+    print('[allofus-split] REUSE',len(names),'VCF/index pairs.',path,
+          'Original source checked:',a.source.is_file(),flush=True)
+    return True
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     data = Path(os.environ.get('DIR_DATA','/work/sph-huangj/data'))
@@ -321,7 +355,7 @@ def main(argv=None):
     p.add_argument('--out',type=Path,default=data/'annot/allofus/38/sites')
     p.add_argument('--runtime',type=Path,default=analysis/'0.split_allofus')
     p.add_argument('--cores',type=int,default=2,help='CPU slots per chromosome job [2]')
-    p.add_argument('--queue',default=os.environ.get('ALLELE_JOB_QUEUE','33'))
+    p.add_argument('--queue',default=os.environ.get('ALLELE_JOB_QUEUE','38'))
     p.add_argument('--submit',choices=['auto','local','hpc'],default='auto')
     p.add_argument('--wait',choices=['TRUE','FALSE'],default='FALSE')
     p.add_argument('--replace',choices=['TRUE','FALSE'],default='FALSE')
@@ -340,6 +374,7 @@ def main(argv=None):
     mode = a.submit if a.submit != 'auto' else os.environ.get('submit', 'auto')
     if mode == 'auto':
         mode = 'hpc' if shutil.which('bsub') else 'local'
+    if reusable_sites(a):return
     ranges=index_ranges(a.source,a.index)
     # Unique command directories prevent a later invocation from changing queued work.
     jobdir=a.runtime/'jobs'/(time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
@@ -355,8 +390,10 @@ def main(argv=None):
     plan=[]
     for name,tail,deps,cores in jobs:
         script=jobdir/(name+'.cmd')
-        script.write_text('#!/usr/bin/env bash\nset -euo pipefail\nexport PATH='+shlex.quote(os.environ['PATH'])+'\nexec '+shlex.join(common+tail)+'\n')
-        plan.append(dict(name=name,script=str(script),deps=deps,cores=cores))
+        checks=''.join('test -s '+shlex.quote(str(jobdir/(dep+'.ok')))+' || exit 1\n' for dep in deps)
+        script.write_text('#!/usr/bin/env bash\nset -euo pipefail\nexport PATH='+shlex.quote(os.environ['PATH'])+
+                          '\n'+checks+shlex.join(common+tail)+'\necho ok > '+shlex.quote(str(jobdir/(name+'.ok')))+'\n')
+        plan.append(dict(name=name,lsf_name='allele3.allofus.split.'+name,script=str(script),deps=deps,cores=cores))
     write_json(jobdir/'plan.json',dict(jobs=plan,source=str(a.source),out=str(a.out)))
     print(f'[allofus-split] {len(ranges["ranges"])} chromosome jobs; one preparation and one final check. Plan: {jobdir}',flush=True)
     if a.plan_only:return
@@ -370,9 +407,9 @@ def main(argv=None):
     ids={}
     for job in plan:
         name=job['name']
-        args=['bsub','-J','allele3.allofus.split.'+name,'-q',a.queue,'-n',str(job['cores']),'-R','span[hosts=1]',
+        args=['bsub','-J',job['lsf_name'],'-q',a.queue,'-n',str(job['cores']),'-R','span[hosts=1]',
               '-oo',str(a.runtime/'logs'/(name+'.%J.out')),'-eo',str(a.runtime/'logs'/(name+'.%J.err'))]
-        if job['deps']:args+=['-w',' && '.join('done('+ids[d]+')' for d in job['deps'])]
+        if job['deps']:args+=['-w',' && '.join('ended('+ids[d]+')' for d in job['deps'])]
         if name=='finalize' and a.wait=='TRUE':args+=['-K']
         with open(job['script']) as f:
             result=subprocess.run(args,stdin=f,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -380,7 +417,7 @@ def main(argv=None):
         match=re.search(r'Job <(\d+)>',result.stdout)
         if match:
             ids[name]=match.group(1);write_json(jobdir/'submitted.json',ids)
-        if result.returncode or not match:raise RuntimeError('Submission/wait failed for '+name+'; see '+str(jobdir/'submitted.json'))
+        if result.returncode or not match or (name=='finalize' and a.wait=='TRUE' and not (jobdir/'finalize.ok').is_file()):raise RuntimeError('Submission/wait failed for '+name+'; see '+str(jobdir/'submitted.json'))
 
 
 if __name__=='__main__':main()

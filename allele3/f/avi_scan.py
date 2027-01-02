@@ -6,7 +6,7 @@ predicted substitutions, not observed population alleles. SHAP is not a raw
 molecular-effect vector. No Python row object is created for every genome base.
 """
 from __future__ import annotations
-from product_paths import finish
+from product_paths import finish, digest
 import argparse, array, csv, fcntl, gzip, html, json, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -76,7 +76,10 @@ def query_file(source,chrom,targets,out,cache,*,native=None):
 def run_chromosome(a,chrom,source,binary):
     out=Path(a.out);shard=out/'shards'/f'{chrom}.windows.tsv.gz';receipt=data_path(out, 'qc')/f'{chrom}.json'
     parameters=dict(windows=a.window_sizes,field=a.score_field,high=a.high,low=a.low)
-    current=dict(source=identity(source),parameters=parameters,worker=identity(HERE/'avi_stream.cpp'),native=identity(binary))
+    # Rebuilding the identical native worker after a runtime cleanup must
+    # not invalidate every chromosome merely because its mtime changed.
+    current=dict(source=identity(source),parameters=parameters,
+                 worker=digest(HERE/'avi_stream.cpp'), native=digest(binary))
     if a.replace=='FALSE' and shard.is_file() and receipt.is_file():
         old=json.loads(receipt.read_text())
         if old.get('status')=='complete' and old.get('output_identity')==identity(shard) and all(old.get(k)==v for k,v in current.items()):
@@ -214,7 +217,7 @@ def plot(a,rows):
 def parser():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=['scan','merge','plan'],nargs='?',default='scan')
     p.add_argument('--vcf-dir',default=os.environ.get('ALLELE_ATLAS_DIR',configured_path('DIR_ANNOT', 'alphagenome/38')));p.add_argument('--vcf')
-    p.add_argument('--out',default=os.environ.get('ALLELE_AVI_STORE',configured_path('DIR_ANNOT', 'alphagenome/38/avi_scan')))
+    p.add_argument('--out',default=str(__import__('product_paths').defaults()['avi']))
     p.add_argument('--chr',default='autosome');p.add_argument('--window-sizes',default='1000,10000,100000,1000000')
     p.add_argument('--score-field',choices=['AG_AVI_RAW','AG_AVI_PHRED'],default='AG_AVI_PHRED')
     p.add_argument('--high',type=float,default=20);p.add_argument('--low',type=float,default=5)

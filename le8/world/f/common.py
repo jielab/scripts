@@ -14,7 +14,7 @@ import time
 OUTPUT_FORMAT = 2
 ROOT = Path(__file__).resolve().parents[1]
 import sys
-sys.path.append(str(ROOT.parent / "0f"))
+sys.path.append(str(ROOT.parents[1] / "0f"))
 from ygb_followup import resolve_followup, validate_record
 from workflow_cpu import core_budget, worker_cores
 from workflow_paths import resolved_table
@@ -110,7 +110,7 @@ def digest(value):
 # Shared helper; keep the existing project API and checksum format.
 import sys as _digest_sys
 from pathlib import Path as _DigestPath
-_digest_sys.path.append(str(_DigestPath(__file__).resolve().parents[2] / '0f'))
+_digest_sys.path.append(str(_DigestPath(__file__).resolve().parents[3] / '0f'))
 from file_digest import sha256_file as _shared_sha256_file
 
 def file_digest(path):
@@ -160,7 +160,18 @@ import re
 import shlex
 
 from lsf_submit import submit_graph
-from submission_io import atomic_json, receipt_lock
+from submission_io import atomic_json
+from workflow_lock import file_lock
+
+def receipt_lock(path):
+    # All LSF nodes use a stable inode outside the analysis directory.
+    key = digest(str(Path(path).resolve()))
+    root = Path(path).resolve().parents[1]
+    anchor=next((p.parent for p in (root,*root.parents) if p.name=='le8'), root.parent)
+    folder = Path(os.getenv('LE8_LOCK_DIR', str(anchor/'.locks')))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return file_lock(folder/('flux-'+key), wait=False)
+
 
 STAGES = ('prepare', 'train', 'readout', 'evaluate', 'baseline', 'dynamics', 'blackout', 'rollout')
 PARENTS = {'train': ['prepare'], 'readout': ['train'], 'evaluate': ['readout'],
@@ -183,7 +194,7 @@ def require_fresh_run(cfg):
     # A --plan-only invocation may already have created command files and log directories.
     occupied = any((root / name).exists() for name in ('main', 'ablation', 'paper/main', 'jobs/analysis.yml'))
     if occupied or any((root / 'jobs').glob('*.json')):
-        raise ValueError(f'Analysis outputs already exist in {root}. Start ./flux.sh run in a fresh analysis directory.')
+        raise ValueError(f'Analysis outputs already exist in {root}. Start ./2.flux.sh run in a fresh analysis directory.')
 
 
 def plan(cfg, args, mode):
@@ -213,7 +224,7 @@ def plan(cfg, args, mode):
         prefix = 'paper/' if stage == 'paper' else ''
         logs = outdir(cfg, prefix + 'logs')
         jobs = outdir(cfg, prefix + 'jobs')
-        name = 'flux.' + stage
+        name = 'le8.flux.' + stage
         device = ('gpu' if gpu else 'cpu') if mode == 'hpc' else args.device
         command = [sys.executable, str(ROOT/'f/flux.py'), stage, '--worker',
                    '--device', device, '--machine', 'local', '--cores', str(cores),

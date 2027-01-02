@@ -553,7 +553,10 @@ def output_run(output, replace, protected=()):
         if output==original or original in output.parents or output in original.parents:
             raise ValueError(f'Output overlaps a preserved input/cache: {original}; choose a new --out')
     output.parent.mkdir(parents=True,exist_ok=True)
-    with (output.parent/('.'+output.name+'.recalculation.lock')).open('a') as lock:
+    from product_paths import support
+    lock_dir=support(output,'qc') or output.parent
+    lock_dir.mkdir(parents=True,exist_ok=True)
+    with (lock_dir/('.'+output.name+'.recalculation.lock')).open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as exc:raise RuntimeError('Another calculation owns this output directory') from exc
         held=[]

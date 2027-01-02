@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
 # Standalone, resumable All of Us TSV -> chromosome VCF conversion.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +20,7 @@ Options:
   --runtime DIR             Jobs, logs and completion receipts [analysis/allele3/0.split_allofus]
   --submit auto|hpc|local    Execution mode [auto]
   --cores N                 CPU slots per chromosome job [2]
-  --queue NAME              LSF queue [33]
+  --queue NAME              LSF queue [38]
   --wait TRUE|FALSE         Wait for LSF completion [FALSE]
   --replace TRUE|FALSE      Recompute or reuse completed files [FALSE]
   --plan-only               Write commands without submission

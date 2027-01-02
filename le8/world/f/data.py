@@ -175,7 +175,7 @@ def linked_defaults(stem: str) -> list[str]:
 def _paths(config):
     paths = config.get("paths", {})
     ygb = Path(paths.get("ygb", config.get("dir_ygb", configured_path("DIR_YGB")))).expanduser()
-    out = Path(paths.get("out", config.get("out_dir", "analysis/flux"))).expanduser()
+    out = Path(paths.get("out", config.get("out_dir", "analysis/le8/2.flux"))).expanduser()
     return ygb, out
 
 
@@ -667,6 +667,7 @@ def _wide_batch(batch, columns, explicitly_dated, modality, prot_date):
                 dates[instance] = (explicit if explicit is not None else
                     baseline if modality == "prot" and instance is None and prot_date == "baseline" else
                     None if modality == "prot" and instance is None else
+                    None if modality == "img" and instance is None and not row.get("instance") else
                     day(field_value(row, "p53", inst)) or visits.get(inst))
             obs_day = dates[instance]
             if obs_day is None:
@@ -813,7 +814,7 @@ def load_meta(path_or_config) -> dict:
             path = path / "meta.json" if (path / "meta.json").exists() else path / "main/data" / "meta.json"
     meta = json.loads(path.read_text())
     if meta.get("schema_version") != OUTPUT_FORMAT:
-        raise ValueError(f"{path} belongs to a different flux output format. Start ./flux.sh run in a fresh analysis directory.")
+        raise ValueError(f"{path} belongs to a different flux output format. Start ./2.flux.sh run in a fresh analysis directory.")
     return meta
 
 

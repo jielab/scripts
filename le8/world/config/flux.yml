@@ -1,9 +1,9 @@
 # Independent HealthFlux v3 core, DOI 10.64898/2026.09.19.26363460.
-# Local/HPC roots come from ../0f/0os.sh; command-line paths override these.
+# Local/HPC roots come from the shared scripts/0f/0os.sh; command-line paths override these.
 seed: 2026
 paths:
   ygb: ${DIR_YGB}
-  out: ${ANALYSIS_ROOT}/flux
+  out: ${ANALYSIS_ROOT}/le8/2.flux
 data:
   # Administrative limit is resolved from 0f/pheno.R::date_follow_end; no YAML override.
   split: [0.70, 0.15, 0.15]

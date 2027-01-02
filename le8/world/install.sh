@@ -46,7 +46,7 @@ done
 case "$device" in auto|cpu|gpu) ;; *) echo 'Invalid --device' >&2; exit 2 ;; esac
 case "$cuda" in auto|cu118|cu128) ;; *) echo 'Invalid --cuda' >&2; exit 2 ;; esac
 case "$machine" in auto|local|hpc) ;; *) echo 'Invalid --machine' >&2; exit 2 ;; esac
-source "$FLUX_ROOT/../0f/install_modules.sh"
+source "$FLUX_ROOT/../../0f/install_modules.sh"
 source "$FLUX_ROOT/f/runtime.sh"
 flux_paths --machine "$machine"
 if [[ $device == auto ]]; then
@@ -87,4 +87,4 @@ if [[ $device == gpu && $FLUX_MACHINE != hpc ]]; then args+=(--require-gpu); fi
 if ! "$py" -I -m pip check; then
     echo 'WARNING: Shared environment has dependency conflicts; review pip check output. Unrelated packages were not repaired.' >&2
 fi
-printf 'Ready: %s\nRun ./flux.sh run (no conda activation required).\n' "$FLUX_ENV"
+printf 'Ready: %s\nRun ./2.flux.sh run (no conda activation required).\n' "$FLUX_ENV"

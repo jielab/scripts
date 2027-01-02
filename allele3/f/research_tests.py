@@ -796,7 +796,7 @@ def parser():
     p.add_argument('--scan-dir');p.add_argument('--out');p.add_argument('--chr',default='autosome');p.add_argument('--population',default='ALL')
     p.add_argument('--avi-dir',default=os.environ.get('ALLELE_AVI_STORE',str(__import__('product_paths').defaults()['avi'])))
     p.add_argument('--atlas-dir',default=os.environ.get('ALLELE_ATLAS_DIR',configured_path('DIR_ANNOT', 'alphagenome/38')))
-    p.add_argument('--herv-scan-dir',default=os.environ.get('ALLELE_HERV_SCAN_STORE',root+'/2.herv_scan'));p.add_argument('--herv-bed');p.add_argument('--stable-herv-bed')
+    p.add_argument('--herv-scan-dir',default=str(__import__('product_paths').defaults()['herv']));p.add_argument('--herv-bed');p.add_argument('--stable-herv-bed')
     p.add_argument('--erv-joined',default=os.environ.get('ALLELE_ERV_JOINED'))
     p.add_argument('--archaic-dir',default=str(Path(os.environ.get('ALLELE_IBDMIX_ROOT') or configured_path('ANALYSIS_ROOT','gu/ibdmix/38'))/'1kg/raw'),
                    help='Native flat GU <cohort>/raw directory; build comes from GU metadata')
@@ -830,7 +830,7 @@ def main(argv=None):
     if a.command=='enrich_test' and a.ref=='archaic':
         request['helpers'].append(identity(Path(__file__).with_name('gu_segments.py')))
     import fcntl
-    lock=data_path(out,'qc')/'research.lock'
+    lock=__import__('product_paths').support_path(out,'qc')/'research.lock'
     lock.parent.mkdir(parents=True,exist_ok=True)
     with lock.open('a') as handle:
         try:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)

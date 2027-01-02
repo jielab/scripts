@@ -57,7 +57,7 @@ def make_plan(entry, argv, mode, python):
     encoded = json.dumps(spec, sort_keys=True, separators=(',', ':'))
     plan = b.base_plan(target+'_'+scan_mode, mode)
     plan['max_running'] = int(b.option(argv, '--jobs', default='20'))
-    plan['provenance'].update(direct_output=True, job_root=str(out/'jobs'),
+    plan['provenance'].update(direct_output=True, job_root=str(__import__('product_paths').support_path(out,'jobs')),
         chromosome_jobs=True, selected_chromosomes=list(paths), summary_stores={})
     labels = plan['provenance'].setdefault('scheduler_job_names', {})
     prefix = target+'_'+scan_mode
@@ -110,9 +110,12 @@ def summary(spec, phase, chrom=None):
         if not receipt or receipt['source'] != expected_source:
             raise ValueError('Refusing incomplete/stale merge: '+c)
     try:
-        old = json.loads((out/'qc/manifest.json').read_text())
+        old = json.loads((__import__('product_paths').data_path(out,'qc')/'manifest.json').read_text())
         if old.get('config') == request['config'] and old.get('sources') == sources:
-            return dict(s.verify_store(out), status='reused')
+            verified = s.verify_store(out)
+            if not (out/'PRODUCT.json').is_file() or not (out/'SHA256SUMS').is_file():
+                s.write_inventory(out)
+            return dict(verified, status='reused')
     except (OSError, ValueError, KeyError):
         pass
     result = s.merge_store(out, request['config'], spec['target'], sources=sources)
@@ -122,7 +125,9 @@ def summary(spec, phase, chrom=None):
 
 def detailed_plan_path(spec):
     key = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:20]
-    return Path(spec['out'])/'tmp'/('chromosomes-'+key+'.json')
+    tmp = __import__('product_paths').support_path(spec['out'], 'tmp')
+    tmp.mkdir(parents=True, exist_ok=True)
+    return tmp/('chromosomes-'+key+'.json')
 
 
 def prepare_detailed(spec):
@@ -201,7 +206,9 @@ def detailed(spec, phase, chrom=None):
     out = Path(spec['out'])
     engine.dump_json(out/'run.json', run)
     engine.summarize_run(out, plan['min_training_sites'], plan['make_plots'])
+    from analysis_integrity import publish_scan
     from product_paths import write_inventory
+    publish_scan(out)
     write_inventory(out)
     return dict(status='complete', shards=len(run['shards']))
 

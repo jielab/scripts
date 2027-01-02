@@ -21,12 +21,12 @@ Modules:
   merge | plan                     Merge completed shards or inspect the plan.
 
 Runtime: analysis/allele3/4.avi_scan/{jobs,logs,qc,tmp}.
-  Permanent products: analysis/allele3/4.avi_scan/.
+  Permanent products: data/annot/allele3/38/4.avi_scan/.
   Preserve shards, root-level tables/HTML, figures and metadata together.
   Explicit --out takes precedence.
 
 Options:
-  --dir-out-avi_scan DIR           AVI store [${ALLELE_ANALYSIS_ROOT}/4.avi_scan].
+  --dir-out-avi_scan DIR           AVI store [${ALLELE_ANNOTATION_ROOT}/4.avi_scan].
   --vcf-dir DIR                    Existing Atlas VCF directory.
   --out DIR                        Output directory.
   --jobs N                         Concurrent workers [4].
@@ -39,8 +39,8 @@ Options:
   --help-full                      Show all engine options.
   -h, --help                       Show this help.
 
-Permanent paths above are defaults under the configured data root (HPC:
-  /work/sph-huangj/data). CLI directory options override environment defaults;
+Scan outputs default to /work/sph-huangj/analysis/allele3/. Input catalogues
+  are kept under data/. CLI directory options override environment defaults;
   explicit --out overrides the selected task output. Relative CLI paths use cwd.
   --replace FALSE (default) checks completion receipts and required files:
   complete outputs are reused; missing/incomplete scan products are generated
@@ -66,7 +66,7 @@ WORKFLOW_NAME=avi-scan
 source "$ROOT/f/0.run.sh"
 action=scan
 if (($#)) && [[ $1 != -* ]]; then action=$1;shift;fi
-out=${ALLELE_AVI_STORE:-${ALLELE_ANALYSIS_ROOT}/4.avi_scan}
+out=${ALLELE_AVI_STORE:-${ALLELE_ANNOTATION_ROOT}/4.avi_scan}
 python=${ALLELE_PYTHON:-};memory=${ALLELE_MEMORY_LIMIT_GB:-16};interval=300
 extra=();have_dir=0
 while (($#)); do
@@ -83,6 +83,6 @@ while (($#)); do
 done
 ((have_dir)) || extra+=(--vcf-dir "$ALLELE_ATLAS_DIR")
 python=$(workflow_python "$python" "$HOME/anaconda3/envs/allele3-evolution/bin/python")
-export WORKFLOW_LOG_DIR="$out/logs"
+export WORKFLOW_LOG_DIR=$("$python" "$ROOT/f/product_paths.py" "$out" --kind logs)
 workflow_launch avi-scan "$python" "$ROOT/f/avi_scan.py" "$out" "$memory" "$interval" 0 0 1 \
     "$action" --out "$out" --replace "${ALLELE_REPLACE:-FALSE}" "${extra[@]}"

@@ -14,7 +14,7 @@ from common import ROOT, load_config, log, outdir, save_config, validate_resourc
 from workflow_mode import resolve_mode
 from workflow_paths import configured_path
 
-from submission_io import receipt_lock
+from common import receipt_lock
 from common import STAGES, require_fresh_run, selected
 
 
@@ -143,7 +143,7 @@ def main():
                 overrides = yaml.safe_load(handle) or {}
         cfg = load_config(ROOT/'config/demo.yml', overrides=overrides)
         if not isinstance(overrides, dict) or 'out' not in overrides.get('paths', {}):
-            cfg['paths']['out'] = configured_path('ANALYSIS_ROOT', 'flux/demo')
+            cfg['paths']['out'] = configured_path('ANALYSIS_ROOT', 'le8/2.flux/demo')
     else:
         cfg = load_config(args.config)
     for flag, key in ((args.dir_ygb,'ygb'), (args.dir_out,'out')):

@@ -205,10 +205,10 @@ Runtime: project runtime paths are resolved by f/product_paths.py.
   ALLELE_RESULT_ROOT selects permanent result roots for configured steps.
 
 Options:
-  --dir-out-allele3_scan DIR       Summary root [${ALLELE_ANALYSIS_ROOT}/3.allele3_scan].
+  --dir-out-allele3_scan DIR       Summary root [${ALLELE_ANNOTATION_ROOT}/3.allele3_scan].
                                   gnomad/ and allofus/ are created beneath it.
-  --dir-out-gnomad_detailed DIR    Detailed store [${ALLELE_ANALYSIS_ROOT}/3.allele3_scan/gnomad_detailed].
-  --dir-out-avi_scan DIR           AVI store [${ALLELE_ANALYSIS_ROOT}/4.avi_scan].
+  --dir-out-gnomad_detailed DIR    Detailed store [${ALLELE_ANNOTATION_ROOT}/3.allele3_scan/gnomad_detailed].
+  --dir-out-avi_scan DIR           AVI store [${ALLELE_ANNOTATION_ROOT}/4.avi_scan].
   --grch 38                       Target build [38]; no extra 38/ analysis directory.
   --out DIR                       Output root/directory for the selected workflow.
   --replace TRUE|FALSE            Recompute / reuse completed results [FALSE].
@@ -261,7 +261,7 @@ Examples:
   ./allele3.sh run
   ./allele3.sh run --plan-only
   ./allele3.sh reich,modern
-  ./allele3.sh hotspots --grch 38 --scan-dir /work/sph-huangj/analysis/allele3/3.allele3_scan/gnomad_detailed --plan-only
+  ./allele3.sh hotspots --grch 38 --scan-dir /work/sph-huangj/data/annot/allele3/38/3.allele3_scan/gnomad_detailed --plan-only
   ./allele3.sh herv_enrichment --help
   ./allele3.sh base_occupancy --help
   ./allele3.sh avi_window_enrichment --target gnomad --plan-only

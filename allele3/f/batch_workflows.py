@@ -416,6 +416,8 @@ def submission_check(entry, argv, out, data, option):
     if name=='1.ancient_pca.sh':
         if action in ('run','plan'):
             prefix=option(argv,'--pgen-prefix',default=os.environ.get('PCA3D_PGEN_PREFIX',data+'/gen/ancient/38/ancient'))
+            if Path(prefix+'.prepare.inprogress').exists():
+                raise ValueError('Finish 0.split_ancient.sh before launching the PCA.')
             for ext in ('.pgen','.pvar','.psam'):file(prefix+ext)
             file(option(argv,'--hq-variants',default=os.environ.get('PCA3D_HQ_VARIANTS',data+'/gen/ancient/files/HighQualityVariants.tsv')))
             file(option(argv,'--metadata') or option(argv,'--supplement-xlsx',default=data+'/gen/ancient/files/Nature.xlsx'))
@@ -447,7 +449,7 @@ def submission_check(entry, argv, out, data, option):
             if not directory.is_dir() or not any(directory.glob('*.vcf*')):file(directory/'REQUIRED_INPUT.vcf.gz')
             file(option(argv,'--fasta',default=data+'/gen/1hgp/38/fasta/GRCH38.fasta.gz'))
     elif name=='allele3.sh' and argv[:2]==['base_occupancy','hotspots']:
-        store(option(argv,'--scan-dir','--store',default=os.environ.get('ALLELE_SCAN_STORE',str(out.parent/'gnomad_scan'))))
+        store(option(argv,'--scan-dir','--store',default=os.environ.get('ALLELE_SCAN_STORE',str(__import__('product_paths').defaults()['detailed']))))
     for flag in ('--metadata','--eigenvec','--source-html','--sample-features','--feature-schema','--covariates','--site-table','--exclude-bed'):
         file(option(argv,flag))
     missing=[str(p) for p in required if not p.is_file() or p.stat().st_size==0]
@@ -731,8 +733,8 @@ def bind_derivative_input(plan, value, module, flag):
         return
     if module=='review' and flag=='--analysis-dir':
         relatives=[
-            'gnomad_scan/occupancy_thresholds.tsv',
-            'gnomad_scan/singleton_sensitivity.tsv',
+            __import__('product_paths').defaults()['detailed'].absolute()/'occupancy_thresholds.tsv',
+            __import__('product_paths').defaults()['detailed'].absolute()/'singleton_sensitivity.tsv',
             'hotspots/windows.nominated_windows.tsv',
             'hotspots/characterize.selected_windows.tsv',
             'hotspots/characterize.window_matches.tsv',
@@ -901,7 +903,7 @@ def research_plan(entry,argv,mode,python):
         argv=remove_options(argv,('--out','--dir-out','--study-dir','--runtime-root'))+[
             '--out',absolute(selected_out),'--runtime-root',str(runtime)]
         cores=int(option(argv,'--pca-threads','--threads','--cores',default=4));hours=240
-    elif name=='2.herv_scan.sh':default=Path(os.environ.get('HERV_OUT',os.environ.get('ALLELE_HERV_SCAN_STORE',analysis+'/2.herv_scan')));runtime=None;cores=int(option(argv,'--cores',default=32));hours=120
+    elif name=='2.herv_scan.sh':default=__import__('product_paths').defaults()['herv_runtime'];runtime=None;cores=int(option(argv,'--cores',default=32));hours=120
     elif name=='3.allele3_scan.sh':default=Path(os.environ.get('ALLELE_SUMMARY_STORE',str(__import__('product_paths').defaults()['summary'])))/target;runtime=None;cores=int(option(argv,'--jobs',default=4 if action=='scan' else 1));hours=120
     elif name=='4.avi_scan.sh':default=Path(os.environ.get('ALLELE_AVI_STORE',str(__import__('product_paths').defaults()['avi'])));runtime=None;cores=int(option(argv,'--jobs',default=4));hours=120
     else:
@@ -1076,8 +1078,11 @@ def finish_scan_plan(plan, python):
             summaries.append((job['id'], target, option(argv, '--out')))
     if not summaries:
         return
+    if os.environ.get("ALLELE3_DEFER_HERV")=="1":
+        plan['provenance']['deferred_highlights']=True
+        return
     analysis = env_paths()[2]
-    herv_out = str(Path(os.environ.get('HERV_OUT', os.environ.get('ALLELE_HERV_SCAN_STORE', analysis+'/2.herv_scan'))).expanduser().absolute())
+    herv_out = str(__import__('product_paths').defaults()['herv'].expanduser().absolute())
     highlights_out = Path(summaries[0][2]).parent/'herv_highlights'
     command = [python, str(ROOT/'f/herv_cohort.py'), 'scan-highlights', '--out', str(highlights_out), '--herv-input-dir', herv_out]
     for _, target, store in summaries:
@@ -1097,9 +1102,20 @@ def single_plan(entry,argv,mode,python):
         from herv_cohort import parse_highlight_targets
         target=parse_highlight_targets(option(argv,'--target',default='gnomad,allofus'))
         analysis=env_paths()[2]
-        out=Path(absolute(option(argv,'--out',default=str(Path(os.environ.get('ALLELE_SUMMARY_STORE',analysis+'/3.allele3_scan'))/'herv_highlights'))))
+        out=Path(absolute(option(argv,'--out',default=str(__import__('product_paths').defaults()['summary']/'herv_highlights'))))
         plan=base_plan('scan_highlights',mode)
-        plan['provenance'].update(direct_output=True,job_root=str(out/'jobs/highlights'))
+        plan['provenance'].update(direct_output=True,job_root=str(__import__('product_paths').support_path(out,'jobs')))
+        # The normal two-store retry uses the same worker as the automatic last job.
+        # This also refuses to mark incomplete HERV inputs as a successful enrichment.
+        if argv==['highlights']:
+            root=__import__('product_paths').defaults()['summary'].expanduser().absolute()
+            herv=__import__('product_paths').defaults()['herv'].expanduser().absolute()
+            command=[python,str(ROOT/'f/herv_cohort.py'),'scan-highlights','--out',str(out),
+                     '--herv-input-dir',str(herv),'--gnomad',str(root/'gnomad'),'--allofus',str(root/'allofus')]
+            add_job(plan,'scan_highlights',command,python,resource=resources(20,64,120),
+                    outputs=[out/'qc/enrichment_status.json'])
+            plan['provenance']['scheduler_job_names']={'scan_highlights':'allele3.allele_scan.enrich'}
+            return plan,[],out
         payload=remove_options(argv,('--out','--target','--python'))
         if option(argv,'--scan-dir','--summary-root') is None:
             root=Path(os.environ.get('ALLELE_SUMMARY_STORE',str(__import__('product_paths').defaults()['summary']))).expanduser().absolute()
@@ -1445,6 +1461,8 @@ def main(argv=None):
                 if plan['provenance'].get('direct_output') else default_job_directory(out))
     if Path(outer.entry).name == '3.allele3_scan.sh':
         finish_scan_plan(plan, py)
+        if plan['provenance'].get('deferred_highlights') and not dry:
+            print('[allele3] After steps 2 and 3 finish, run ./3.allele3_scan.sh highlights --wait TRUE', flush=True)
     plan['provenance']['scheduler_job_name'] = {
         '1.ancient_pca.sh':'allele3.ancient_pca',
         '2.herv_scan.sh':'allele3.herv_scan',
@@ -1453,10 +1471,21 @@ def main(argv=None):
         'allele3.sh':'allele3',
         'allele3.paper.sh':os.getenv('WORKFLOW_JOB_NAME', 'allele3.paper'),
     }.get(Path(outer.entry).name, 'allele3.'+plan['name'])
+    provenance = plan['provenance']
+    names = provenance.setdefault('scheduler_job_names', {})
+    for j in plan['jobs']:
+        key = j['id']
+        if key in ('1_ancient_pca_sh','4_avi_scan_scan') and len(plan['jobs']) == 1:
+            names.setdefault(key,provenance['scheduler_job_name'])
+        if key == 'herv_summary':
+            names.setdefault(key,'allele3.herv_scan.summary')
     if outer.mode=='hpc':
         for job in plan['jobs']:
             job['resources']={k:v for k,v in job['resources'].items() if k not in ('memory_gib','hours')}
     if dry:
+        from batch_runner import scheduler_label
+        for job in plan['jobs']:
+            job['lsf_name']=scheduler_label(plan,job,jobdir)
         print(json.dumps(dict(status='plan_only',mode=outer.mode,job_directory=str(jobdir),
             output=str(out),plan=plan,attachments=[str(p) for p,v in attachments]),indent=2))
         return 0

@@ -84,11 +84,24 @@ def options():
     p.add_argument('--depth',choices=['standard','extended'],default='extended')
     p.add_argument('--null-draws',type=int,help='Random group refits per null type, CAD 100 and others 20')
     p.add_argument('--pair-repeats',type=int,default=25)
+    p.add_argument('--former',choices=['all','off','clinical','objective'],default='all')
+    p.add_argument('--epochs',type=int,default=12)
+    p.add_argument('--patience',type=int,default=3)
+    p.add_argument('--former-batch',type=int,default=1024)
+    p.add_argument('--former-device',choices=['cpu','auto','cuda'],default='auto')
+    p.add_argument('--image-years',type=float,default=5.)
+    p.add_argument('--imaging',choices=['auto','required','off'],default='auto')
+    p.add_argument('--idp-map',type=Path)
     o = p.parse_args()
+    if min(o.epochs,o.patience,o.former_batch)<1 or not 0<o.image_years<=20:p.error('Invalid Former configuration')
+    if o.idp_map:o.idp_map=o.idp_map.expanduser().resolve(strict=True)
+    if o.imaging=='required' and o.former not in ('all','objective'):p.error('--imaging required needs --former all or objective')
+    if o.imaging=='required' and o.flux=='off':p.error('--imaging required needs Flux data')
+    if o.flux=='off':o.imaging='off'
     if o.null_draws is not None and o.null_draws<1:p.error('Use at least one draw')
     if o.pair_repeats<1:p.error('Use at least one pairing')
     o.extended=o.depth=='extended'
-    o.flux_root=(o.flux_root or o.analysis_root.parent/"flux").resolve()
+    o.flux_root=(o.flux_root or o.analysis_root/"2.flux").resolve()
     o.flux_inputs={}
     if o.flux!="off":
         for subdir in ("main/data",""):
@@ -115,7 +128,7 @@ def options():
     if 'prot' not in o.biom or o.explain=='off':
         if o.protein_scores is not None:p.error("External protein scores require --biom prot,met --explain always")
         o.protein_source="off"
-    o.assay_policy = "cvd_nested_10_2"
+    o.assay_policy = "le8former-20270102"
     o.genes = o.genes or o.Y
     if set(o.genes)!=set(o.Y):
         p.error("--pgs, if supplied, must name exactly the selected outcomes. Each analysis uses only its own score.")
@@ -152,7 +165,7 @@ def analyze(o, y, out, tmp):
     from predict import derive,run_four
     from c4_connect import explain,cross_platform
 
-    if o.seek!="off" and not o.check_only and not (find_file(o.data,'bbc.raw') or find_file(o.data,'bbc')):
+    if (o.seek!="off" or o.former in ("all","objective")) and not o.check_only and not (find_file(o.data,'bbc.raw') or find_file(o.data,'bbc')):
         (tmp/'export_bbc').touch()
     d, basic, scores, pgs = prepare(o, y, out, tmp)
     spec=o.endpoint
@@ -193,11 +206,17 @@ def analyze(o, y, out, tmp):
                 info['clinical_validation']=validation.run(d,u['basic_names'],o,out)
 
         info['tail']='complete'
+        assay=None
+        if y in cvd.CVD and o.former!='off':
+            import former,proxy_seek
+            if o.former in ('all','objective'):assay=proxy_seek.measured(d,o.data,tmp,out)
+            info['former']=former.run(d,u['basic_names'],o,out,tmp,assay)
         if o.seek!='off':
             import proxy_seek
-            info['biom']=proxy_seek.run(d,u,o,out,tmp)
+            info['biom']=proxy_seek.run(d,u,o,out,tmp,assay)
             if o.seek=='required' and info['biom']!='ok':raise ValueError('Proxy availability '+info['biom'])
         else:info['biom']='disabled'
+        del assay
         if o.extended:
             import longitudinal
             longitudinal.ablations(d,u,out,o.cores)
@@ -311,6 +330,7 @@ def aggregate(o, out):
             raise ValueError(f"Re-run {y} with explicit per-trait PGS files before aggregation")
         if r["options"].get("assay_policy") != o.assay_policy:
             raise ValueError(f"{y} uses an earlier analysis policy. Re-run selected traits with this version.")
+        keys += ['former','epochs','patience','former_batch','former_device','image_years','imaging','idp_map']
         keys += ["pathways","cojo_root","protein_scores","protein_source","seek","outer_folds","inner_folds","max_markers","screen","cv_folds","stack_folds"]
         signature = [r["code_sha256"],r["packages"]] + [r["options"][k] for k in keys]
         if sources and signature != previous:
@@ -398,7 +418,7 @@ def aggregate(o, out):
         b[["Y"] + [k for k in b if k != "Y"]].to_csv(out / f, index=False)
     if (out/"pillar_edges.csv").exists() and (out/"module_members.csv").exists():
         import linkage
-        qdir=o.analysis_root/'0.pgs'
+        qdir=o.analysis_root/'1.pgs'
         target=linkage.crosswalk(pd.read_csv(out/'pillar_edges.csv'),pd.read_csv(out/'module_members.csv'),qdir)
         if len(target):
             target.to_csv(out/'protein_crosswalk.csv.gz',index=False)
@@ -418,6 +438,8 @@ def aggregate(o, out):
     if any(f.startswith(('stress_', 'course_')) for f in files):
         import evidence
         evidence.export(out,o.tables_only)
+    import former_report
+    former_report.export(out,o,sources)
     from cohort import write_traits
     write_traits(o.analysis_root, codes)
     o.trait_spec = r["options"]["trait_spec"]
@@ -440,6 +462,7 @@ if __name__ == "__main__":
         for layer in set(o.biom)|{"bbc","met"}:
             f=find_file(o.data,layer+".raw") or find_file(o.data,layer)
             if f: paths.append(f)
+        if o.idp_map:paths.append(o.idp_map)
         if o.flux!='off':paths += [o.flux_root/k for k in o.flux_inputs]
         if "prot" in o.biom and o.explain!="off":paths += [o.pathways]+([o.protein_scores] if o.protein_scores else [])
         o.shared_inputs={str(p):[p.stat().st_size,p.stat().st_mtime_ns] for p in paths if p.is_file()}

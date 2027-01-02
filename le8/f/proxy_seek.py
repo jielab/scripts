@@ -36,7 +36,7 @@ def measured(d,root,tmp,out):
     for layer in ['bbc','met']:
         file=find_file(root,layer+'.raw') or find_file(root,layer)
         if file:
-            stage=tmp/('proxy_'+layer);stage.mkdir()
+            stage=tmp/('proxy_'+layer);stage.mkdir(exist_ok=True)
             rows,x,cols,_=load_biom(root,layer,d,stage,proxy=True)
             src=file.name
         elif layer=='bbc':
@@ -110,18 +110,18 @@ def gram(x,y,idx):
         q+=a.T@a
     return q
 
-def standard(q,p):
+def standard(q,p,min_fraction=.8):
     """Fold-specific observed means, SD after mean imputation and eligible columns."""
     n=q[0,0];cols=np.arange(1,p+1)
     count=q[0,cols+p];mu=q[0,cols]/np.maximum(count,1)
     sd=np.sqrt(np.maximum(0,(q[cols,cols]-mu*mu*count)/n))
-    ok=(count>=.8*n)&(sd>1e-6)
+    ok=(count>=min_fraction*n)&(sd>1e-6)
     sd[~ok]=1.
     return mu,sd,ok
 
-def candidate(q,p,j,mask,limit,cap):
+def candidate(q,p,j,mask,limit,cap,min_fraction=.8):
     """Training-only univariate screen followed by LASSO or elastic net and a bounded panel."""
-    n=q[0,0];mu,sd,ok=standard(q,p)
+    n=q[0,0];mu,sd,ok=standard(q,p,min_fraction)
     label=1+2*p+j;av=q[0,label]/n
     cross=(q[1:p+1,label]-mu*q[p+1:2*p+1,label])/(n*sd)
     s=np.flatnonzero(ok&mask)
@@ -163,6 +163,7 @@ def apply(x,t,model):
 def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True):
     """Group-split outer OOF, three inner folds, fixed average on unseen families."""
     p=len(names)
+    min_fraction=.5 if all(k.startswith('img.') for k in names) else .8
     # The grouping hash is independent of questionnaire, outcome and biomarker values.
     outer=split_groups(group,o.seed+127)%o.outer_folds
     inner=split_groups(group,o.seed+409)%o.inner_folds
@@ -178,7 +179,7 @@ def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True)
     for a in range(o.outer_folds):
         pieces=[sum(g[h,b] for h in range(o.outer_folds) if h!=a) for b in range(o.inner_folds)]
         tr=sum(pieces);hold=np.flatnonzero(fit&(outer==a));other=np.flatnonzero(~fit)
-        mu,sd,ok=standard(tr,p)
+        mu,sd,ok=standard(tr,p,min_fraction)
         if record_qc:coverage.extend(dict(fold=a+1,marker=k,passed=ok[i],measured=tr[0,1+p+i]/tr[0,0]) for i,k in enumerate(names))
         for tag,mask in panels.items():
             for j,key in enumerate(domains):
@@ -186,13 +187,13 @@ def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True)
                 loss=np.zeros(len(GRID))
                 for r,val in enumerate(pieces):
                     # Inner validation labels are used for the loss only, never the screen.
-                    ms=candidate(tr-val,p,j,mask,o.screen,o.max_markers)
+                    ms=candidate(tr-val,p,j,mask,o.screen,o.max_markers,min_fraction)
                     for i,model in enumerate(ms):
                         v=as_vector(model,p,j,len(domains))
                         loss[i]+=v@val@v
                 if not np.isfinite(loss).all():raise ArithmeticError('invalid proxy loss')
                 best=int(np.argmin(loss))
-                result=candidate(tr,p,j,mask,o.screen,o.max_markers)[best]
+                result=candidate(tr,p,j,mask,o.screen,o.max_markers,min_fraction)[best]
                 av,ix,b,center,scale=result
                 tuning.append(dict(panel=tag,domain=key,fold=a+1,training=int(tr[0,0]),held=len(hold),
                                    intercept=av,l1_ratio=GRID[best][0],lambda_fraction=GRID[best][1],
@@ -436,13 +437,13 @@ def holdout(d,u,X,Y,names,o,out,cohort,focus):
         write_tables(out,prefix,tables)
     return 'ok' if t[t.panel=='combined'].markers.gt(0).all() else 'partial_constant_proxies'
 
-def run(d,u,o,out,tmp):
+def run(d,u,o,out,tmp,loaded=None):
     """Alcohol dose is required only for the alcohol study, never for standard LE8."""
     from cvd import CVD
     from validation import run as validate
     y=o.endpoint['trait']
     focus=y in CVD
-    raw=measured(d,o.data,tmp,out)
+    raw=loaded if loaded is not None else measured(d,o.data,tmp,out)
     if raw is None:
         write_tables(out,'biom',dict(status=[dict(status='missing_bbc_or_met',n_clinical=len(d))]))
         return 'missing_bbc_or_met'

@@ -177,13 +177,95 @@ def finish(output,result):
 
 
 def defaults():
-    analysis = Path(os.environ.get('ALLELE_ANALYSIS_ROOT', configured_path('ANALYSIS_ROOT','allele3')))
-    annot = Path(os.environ.get('ALLELE_ANNOTATION_ROOT', configured_path('DIR_ANNOT','allele3/38')))
+    analysis = Path(os.getenv('ALLELE_ANALYSIS_ROOT') or configured_path('ANALYSIS_ROOT','allele3'))
+    annot = Path(os.getenv('ALLELE_ANNOTATION_ROOT') or configured_path('DIR_ANNOT','allele3/38'))
     results = Path(os.environ.get('ALLELE_RESULT_ROOT', str(analysis/'main')))
+    summary = Path(os.getenv('ALLELE_SUMMARY_STORE') or annot/'3.allele3_scan')
+    herv = Path(os.getenv('ALLELE_HERV_SCAN_STORE') or os.getenv('ALLELE_HERV_ARCHIVE') or annot/'2.herv_scan')
     return dict(analysis=analysis, annotations=annot, results=results,
-        summary=Path(os.environ.get('ALLELE_SUMMARY_STORE', str(analysis/'3.allele3_scan'))),
-        detailed=Path(os.environ.get('ALLELE_SCAN_STORE', str(analysis/'3.allele3_scan/gnomad_detailed'))),
-        avi=Path(os.environ.get('ALLELE_AVI_STORE', str(analysis/'4.avi_scan'))))
+        herv=herv, herv_archive=Path(os.getenv('ALLELE_HERV_ARCHIVE') or herv),
+        herv_runtime=Path(os.getenv('HERV_OUT') or os.getenv('ALLELE_HERV_RUNTIME') or analysis/'2.herv_scan'),
+        summary=summary,
+        detailed=Path(os.getenv('ALLELE_SCAN_STORE') or summary/'gnomad_detailed'),
+        avi=Path(os.getenv('ALLELE_AVI_STORE') or annot/'4.avi_scan'))
+
+
+def check_store(kind, root, chromosomes):
+    """Read only small receipts and file sizes. Never submit jobs or write files."""
+    root=Path(root).absolute()
+    def read(path):
+        return json.loads(path.read_text())
+    def require(test, why):
+        if not test:
+            raise ValueError(why)
+    def check_file(rel,size=None):
+        path=root/rel
+        require(not Path(rel).is_absolute() and '..' not in Path(rel).parts
+                and path.resolve().is_relative_to(root.resolve()) and path.is_file(), 'missing or external '+str(rel))
+        require(path.stat().st_size==size if size is not None else path.stat().st_size>0,
+                'size mismatch '+str(rel))
+    def cover(labels):
+        labels=list(labels)
+        require(len(set(labels))==len(labels) and set(chromosomes)<=set(labels),
+                'duplicate or missing chromosome receipts')
+    if kind=='herv':
+        from herv_export import PRODUCTS, PUBLISH_SCHEMA, product_path
+        m=read(root/'qc/export_manifest.json')
+        summary=read(root/'qc/summary.json')
+        require(m['status']==summary['status']=='complete' and m['build']=='GRCh38'
+                and m['schema']==PUBLISH_SCHEMA and not summary['missing_samples']
+                and m['samples']==summary['planned_samples']==summary['completed_samples']>0,
+                'incomplete GRCh38 HERV cohort')
+        check_file('qc/SHA256SUMS')
+        for name in PRODUCTS:
+            rel=str(product_path(root,name).relative_to(root))
+            check_file(rel,m['product_bytes'][rel])
+        cover(item['chrom'] for item in m['files'])
+        for item in m['files']:
+            require(item['path']==item['chrom']+'.tsv.gz','unexpected chromosome file')
+            check_file(item['path'],item['bytes'])
+        return
+    if kind=='detailed':
+        run=read(root/'run.json')
+        require(run['status']=='complete' and run['signature'],'incomplete detailed merge')
+        cover(Path(shard).name for shard in run['shards'])
+        for shard in run['shards']:
+            name=Path(shard).name
+            folder=root/'shards'/name
+            require((root/shard).resolve()==folder.resolve(),'external detailed shard '+name)
+            done=read(folder/'COMPLETE.json')
+            require(done['signature']==run.get('shard_signatures',{}).get(name,run['signature'])
+                    and done['outputs'],'incompatible detailed shard '+name)
+            for filename,item in done['outputs'].items():
+                check_file(Path('shards')/name/filename,item['size'])
+    else:
+        qc=data_path(root,'qc')
+        m=read(qc/'manifest.json')
+        require(m['status']=='complete' and m.get('build',m.get('genome_build'))=='GRCh38',
+                'incomplete GRCh38 merge')
+        if kind=='avi':
+            cover(m['chromosomes'])
+            for name in ('windows.tsv.gz','top_windows.tsv','hotspots.bed','cutoffs.tsv'):
+                check_file(name)
+            for chrom in chromosomes:
+                done=read(qc/(chrom+'.json'))
+                require(done['status']=='complete' and done['parameters']==m['score_parameters'],
+                        'incompatible AVI shard '+chrom)
+                check_file('shards/'+chrom+'.windows.tsv.gz',done['output_identity']['size'])
+        else:
+            require(m['target']==kind and 'ALL' in m['populations'],'wrong target or missing ALL population')
+            cover(item['chrom'] for item in m['shards'])
+            for chrom in chromosomes:
+                done=read(qc/(chrom+'.json'))
+                require(done['status']=='complete' and done['version']==m['version'] and
+                        {'sites','controls','windows'}<=set(done['outputs']),'incomplete summary shard '+chrom)
+                for item in done['outputs'].values():
+                    check_file(item['path'],item['size'])
+    inventory=read(root/'PRODUCT.json')
+    require(inventory['status']=='complete' and inventory['genome_build']=='GRCh38' and
+            inventory['files'],'incomplete product inventory')
+    for item in inventory['files']:
+        check_file(item['path'],item['bytes'])
 
 
 def binding(output):
@@ -234,7 +316,12 @@ def data_path(output, kind):
     """Direct destination for scientific QC or centralized runtime; no aliases."""
     output = Path(output).expanduser().absolute()
     if not permanent(output):
+        if kind == 'qc' and (output/'metadata/manifest.json').is_file():
+            return output/'metadata'
         return output / kind
+    if kind == 'qc' and 'herv_highlights' in output.parts:
+        # The HERV renderer consumes the same qc/ hierarchy at every level.
+        return output/'qc'
     if kind == 'qc' and not support_path(output, 'tmp').is_relative_to(output):
         return output / 'metadata'
     return support_path(output, kind)

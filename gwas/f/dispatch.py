@@ -9,6 +9,8 @@ HPC REGENIE submissions use one independently scheduled job per phenotype.
 from __future__ import annotations
 from dataclasses import replace
 import hashlib
+import csv
+import tempfile
 import json
 import math
 import os
@@ -81,12 +83,67 @@ def regenie_jobs(job):
     return jobs
 
 
+def screen_eaf(job):
+    args=job.argv[3:]
+    name=option(args,"--label","main")
+    category=option(args,"--category","common")
+    project=Path(option(args,"--dir-out",str(Path(os.environ["GWAS_DATA_ROOT"])/"gwas"/name)))
+    root=project/category
+    selected=option(args,"--gwas","all")
+    auto=selected in ("","all")
+    tags=sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")) if auto else selected.split(",")
+    if len(set(tags))!=len(tags) or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*",t) for t in [name,category,*tags]):
+        raise ValueError("Invalid GWAS selection")
+    base=Path(os.environ["GWAS_ANALYSIS_ROOT"])
+    report=base/"format"/(name+".check.tsv")
+    counts={}
+    if report.is_file() and not option(args,"--dir-out"):
+        with report.open() as inp:
+            for row in csv.DictReader(inp,delimiter="\t"):
+                if row.get("Category")==category and row.get("Status")=="OK" and row.get("EAF_missing_or_invalid")=="0":
+                    counts[row["GWAS"]]=(0,row["SNP_total"])
+    paths={}
+    pending=[]
+    for t in tags:
+        src=root/t/"gwas"/(t+".gz")
+        if not src.is_file():
+            if not auto:raise FileNotFoundError(src)
+            print(f"[SKIP] {src} not found",flush=True)
+            continue
+        paths[t]=src
+        redo=option(args,"--replace-ygb","FALSE").upper()=="TRUE"
+        if (t not in counts or src.stat().st_mtime_ns>=report.stat().st_mtime_ns or
+                (redo and any((root/t/"qc").glob(t+".ygb.*"))) or
+                (redo and any((root/t/"qc").glob("before-eaf-*")))):
+            pending.append(t)
+    if pending:
+        directory=Path(os.environ.get("GWAS_PLAN_DIR",str(base/"logs")))
+        directory.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=directory.resolve()) as tmp:
+            result=Path(tmp)/"counts.json"
+            scan=replace(job,key="screen-eaf",env={**job.env,"GWAS_EAF_SCREEN":str(result)},
+                         argv=job.argv[:3]+set_option(args,"--gwas",",".join(pending)))
+            path=workflow.write_plan([scan],directory,mode="hpc",name="gwas-screen")
+            print(f"[EAF] Checking {len(pending)} files on HPC: {path}",flush=True)
+            workflow.run_plan(path,submit="hpc",jobs=1,wait=True)
+            counts.update(json.loads(result.read_text()))
+    needed=[]
+    for t,src in paths.items():
+        n,total=counts[t]
+        msg=(f"{n}/{total} missing or previously imputed EAF" if option(args,"--replace-ygb","FALSE").upper()=="TRUE"
+             else "has no EAF" if n and n==total else f"has {n}/{total} missing EAF")
+        print(f"[EAF] {src} {msg}",flush=True)
+        if n or option(args,"--round-existing","FALSE").upper()=="TRUE":needed.append(t)
+    print(f"[EAF] {len(needed)} selected from {len(paths)} GWAS files",flush=True)
+    return replace(job,argv=job.argv[:3]+set_option(args,"--gwas",",".join(needed))) if needed else None
+
+
 def format_jobs(job):
     """Independent trait allocations; isolate coordinator files and locks."""
     args = job.argv[3:]
     selected = option(args, "--gwas", "")
     # PGS includes a cohort-wide merge; keep its existing coordinator.
-    if job.key=="add-eaf" or not selected or selected == "all" or "pgs" in job.key.split("_") or job.key == "all":
+    if not selected or selected == "all" or "pgs" in job.key.split("_") or job.key == "all":
         return [job]
     traits = selected.split(",")
     if len(set(traits)) != len(traits) or any(
@@ -417,6 +474,9 @@ def main(argv=None):
         if os.environ.get("WORKFLOW_MEMORY_GIB") and float(os.environ["WORKFLOW_MEMORY_GIB"]) < job.resources["memory_gib"]:
             raise ValueError("Allocated workflow memory is smaller than the requested GWAS budget")
         os.execvpe(job.argv[0], job.argv, {**os.environ, **job.env})
+    if mode=="hpc" and job.key=="add-eaf" and not dry:
+        job=screen_eaf(job)
+        if job is None:return 0
     split = mode == "hpc" and entry == "gwas.sh" and job.key in {"regenie", "run_regenie"}
     jobs = regenie_jobs(job) if split else format_jobs(job) if mode == "hpc" and entry == "format.sh" else [job]
     concurrent = min(len(jobs), integer(os.environ.get("GWAS_PHENO_JOBS", str(len(jobs))), "--pheno-jobs")) if len(jobs) > 1 else 1

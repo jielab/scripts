@@ -338,4 +338,4 @@ if __name__=='__main__':
     lock=(base/'analysis.lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if a.action=='architecture':build(base/'source',base/'reich',root/'main/architecture')
-    else:modern(base/'source',a.scan_root or root/'3.allele3_scan',root/'main/modern',a.cores)
+    else:modern(base/'source',a.scan_root or __import__('product_paths').defaults()['summary'],root/'main/modern',a.cores)

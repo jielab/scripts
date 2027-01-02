@@ -1051,7 +1051,7 @@ def highlight_targets(args):
 
 def enrichment_arguments(args,target,scan,bed,stable):
     command=['enrich_test','--ref','herv','--target',target,'--scan-dir',str(scan),
-             '--out',str(args.out/'enrichment'/target),'--herv-scan-dir',str(args.out),
+             '--out',str(args.out/'enrichment'/target),'--herv-scan-dir',str(args.herv_input_dir or args.out),
              '--herv-bed',str(bed),'--region-windows',args.enrichment_windows,
              '--highlight-fold',str(args.enrichment_fold),'--fasta',str(args.fasta),
              '--threshold-kind',args.threshold_kind,
@@ -1166,7 +1166,7 @@ def update_highlight_reports(args,status):
 def highlights(args,automatic=False):
     """Use reusable target summaries; never reconstruct a genome or run RM."""
     args.out.mkdir(parents=True,exist_ok=True)
-    with file_lock(args.out/'tmp/highlights.lock'):
+    with file_lock(__import__('product_paths').support_path(args.out,'tmp')/'highlights.lock'):
         source=args.herv_input_dir or args.out
         bed=args.herv_bed or source/'reference_herv.bed'
         stable=source/'stable_loci.bed'
@@ -1226,7 +1226,8 @@ def highlights(args,automatic=False):
                     needed=('highlights.tsv.gz','highlights.bed.gz','highlights_supported.tsv.gz',
                             'regions.tsv.gz','highlights.html','qc/region_highlights.json',
                             'figures/highlights_genome.png','figures/highlights_ranked.png')
-                    if getattr(args,'compute_only',False): needed=tuple(n for n in needed if n.startswith(('','qc/')))
+                    if getattr(args,'compute_only',False):
+                        needed=tuple(n for n in needed if not n.endswith(('.html','.png')))
                     absent=[name for name in needed if not (destination/name).is_file()]
                     if absent:
                         raise RuntimeError('The enrichment builder did not publish: '+', '.join(absent))
@@ -1243,7 +1244,7 @@ def highlights(args,automatic=False):
                             row[key]=counts[key]
                     row.update(status='complete',source_manifest=file_state(source),
                                enrichment_manifest=str(destination/'qc/manifest.json'),
-                               report=str(destination/'highlights.html'),
+                               report=None if args.compute_only else str(destination/'highlights.html'),
                                output_files=[str(destination/name) for name in needed],
                                engine_status=manifest.get('status') if isinstance(manifest,dict) else 'complete')
                     print(f'[herv-highlights] DONE {target}: {row["highlight_rows"]:,} exported rows with O/E >= {args.enrichment_fold:g}',flush=True)
@@ -1381,8 +1382,8 @@ def parser():
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument('command',nargs='?',choices=('plan','run','sample','summarize','export') if os.environ.get('HERV_COHORT_ONLY')=='1' else ('plan','run','sample','summarize','export','highlights'),default='run')
-    p.add_argument('--out',type=Path,default=Path(os.environ.get('HERV_OUT',os.environ.get('ALLELE_HERV_SCAN_STORE',configured_path('ANALYSIS_ROOT','allele3/2.herv_scan')))))
-    p.add_argument('--dir-out-herv_scan',dest='archive',type=Path,default=Path(os.environ.get('ALLELE_HERV_ARCHIVE',configured_path('DIR_GEN','1kg/38/herv_scan'))),help='Permanent validated products; runtime stays under --out in analysis')
+    p.add_argument('--out',type=Path,default=__import__('product_paths').defaults()['herv_runtime'])
+    p.add_argument('--dir-out-herv_scan',dest='archive',type=Path,default=__import__('product_paths').defaults()['herv_archive'],help='Permanent validated products; runtime stays under --out in analysis')
     p.add_argument('--sample-panel',type=Path,default=Path(os.environ.get('HERV_SAMPLE_PANEL',configured_path('DIR_GEN','1kg/38/samples.txt'))))
     p.add_argument('--pfile-dir',type=Path,default=Path(os.environ.get('HERV_PFILE_DIR',configured_path('DIR_GEN','1kg/38/pfile'))))
     p.add_argument('--fasta',type=Path,default=Path(os.environ.get('HERV_FASTA',configured_path('DIR_GEN','1hgp/38/fasta/GRCH38.fasta.gz'))))
@@ -1440,11 +1441,13 @@ def main(argv=None):
         source=args.herv_input_dir.expanduser().resolve()
         if args.out==source or source in args.out.parents or args.out in source.parents:
             raise ValueError('Highlights output must be separate from the HERV input directory')
-    ensure_layout(args.out)
+    if args.command=='highlights':
+        for kind in ('qc','figures'):
+            (args.out/kind).mkdir(parents=True,exist_ok=True)
+    else:
+        ensure_layout(args.out)
     if args.out == args.archive.expanduser().resolve() or args.archive.expanduser().resolve() in args.out.parents or args.out in args.archive.expanduser().resolve().parents:
         raise ValueError('HERV runtime and permanent archive must be separate directories')
-    for kind in ('logs','jobs','tmp','qc'):
-        (args.out/kind).mkdir(parents=True,exist_ok=True)
     for name in ('sample_panel','pfile_dir','fasta','library','reference_bed','repeatmasker','pgen_python',
                  'scan_dir','summary_root','herv_bed','herv_input_dir'):
         value=getattr(args,name)

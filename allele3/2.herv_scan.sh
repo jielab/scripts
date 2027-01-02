@@ -21,16 +21,15 @@ Modules:
   plan | sample | summarize        Plan, process one sample, or summarize.
   export                           Export completed samples as chr*.tsv.gz.
 
-Analysis: tables and HTML directly in analysis/allele3/2.herv_scan/;
-          figures, jobs, logs, qc and tmp remain separate.
-Products: ${DIR_GEN}/1kg/38/herv_scan/chr1..chr22.tsv.gz (GRCh38; BED0).
-          record_type=segments or uncallable; only chr*.tsv.gz are published.
-          Tables/BED/matrices and HTML: output root; state/receipts: qc/.
+Runtime: analysis/allele3/2.herv_scan/ (sample work, jobs, logs and temporary files).
+Permanent: data/annot/allele3/38/2.herv_scan/ (GRCh38; BED0).
+  chr1..chr22.tsv.gz, reference and stable BEDs, locus calls, stability tables,
+  sample/population summaries, HTML and figures, frozen settings and validation receipts in qc/.
 
 Options:
   --dir-out-herv_scan DIR          Permanent HERV product destination; checked first.
-                                  Default: ${DIR_GEN}/1kg/38/herv_scan
-                                  HPC: /work/sph-huangj/data/gen/1kg/38/herv_scan
+                                  Default: ${DIR_ANNOT}/allele3/38/2.herv_scan
+                                  HPC: /work/sph-huangj/data/annot/allele3/38/2.herv_scan
   --max-running N                  Concurrent sample jobs [4].
   --sample-cores N                 Cores per sample [16].
   --grch 38                        Genome build [38].
@@ -79,7 +78,7 @@ source "$ROOT/f/0.run.sh"
 
 main() {
     local action=run python=${HERV_PYTHON:-${ALLELE_PYTHON:-}}
-    local out=${HERV_OUT:-${ALLELE_HERV_SCAN_STORE:-${ALLELE_ANALYSIS_ROOT:-${ANALYSIS_ROOT}/allele3}/2.herv_scan}}
+    local out=${HERV_OUT:-${ALLELE_HERV_RUNTIME:-${ALLELE_ANALYSIS_ROOT:-${ANALYSIS_ROOT}/allele3}/2.herv_scan}}
     local memory=${HERV_MEMORY_LIMIT_GB:-${ALLELE_MEMORY_LIMIT_GB:-32}}
     local interval=${HERV_SCREEN_LOG_INTERVAL:-${ALLELE_SCREEN_LOG_INTERVAL:-300}}
     local verbose=0 full_help=0 cores=${HERV_CORES:-${ALLELE_ALLOCATED_CORES:-32}} arg

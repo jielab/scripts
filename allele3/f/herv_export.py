@@ -153,7 +153,7 @@ def export_cohort(out, io_workers=4):
 import os
 import uuid
 
-PUBLISH_SCHEMA = 'herv-chromosome-export-2'
+PUBLISH_SCHEMA = 'herv-chromosome-export-3'
 PRODUCTS = ('plan.json', 'summary.json', 'samples.tsv', 'projection_summary.tsv',
             'sample_completion.tsv', 'sample_summary.tsv', 'population_summary.tsv',
             'locus_calls.npz', 'locus_stability.tsv.gz', 'stable_loci.bed',
@@ -181,35 +181,6 @@ def prune_duplicate_pdfs(out):
             pdf.unlink()
 
 
-def archive_root():
-    from workflow_paths import configured_path
-    return Path(os.environ.get('ALLELE_HERV_ARCHIVE', configured_path('DIR_GEN', '1kg/38/herv_scan')))
-
-
-def hydrate_runtime(out, archive=None, *, refresh=False):
-    """Initialize analysis directories; restore missing inputs from analysis receipts."""
-    out, archive = Path(out).resolve(), Path(archive or archive_root()).resolve()
-    if out == archive or archive in out.parents or out in archive.parents:
-        raise ValueError('HERV runtime and permanent archive must be separate directories')
-    ensure_layout(out)
-    metadata = out/'qc/archive'
-    if not (metadata/'export_manifest.json').is_file():
-        return
-    manifest = json.loads((metadata/'export_manifest.json').read_text())
-    if manifest.get('status') != 'complete':
-        raise ValueError('HERV archive is incomplete')
-    for name in PRODUCTS:
-        if (refresh or not product_path(out,name).exists()) and (metadata/name).is_file():
-            shutil.copy2(metadata/name, product_path(out,name))
-    summary_path = product_path(out,'summary.json')
-    if summary_path.is_file():
-        from herv_cohort import save_json
-        summary = json.loads(summary_path.read_text())
-        summary.update(stable_bed=str(product_path(out,'stable_loci.bed')),
-                       reference_bed=str(product_path(out,'reference_herv.bed')))
-        save_json(summary_path,summary)
-
-
 def publish(out, archive):
     from herv_cohort import file_lock, save_json
     out, archive = Path(out).resolve(), Path(archive).resolve()
@@ -224,9 +195,11 @@ def publish(out, archive):
             raise ValueError('Only a complete cohort can be published')
         stage = archive.with_name('.'+archive.name+'.staging-'+uuid.uuid4().hex)
         stage.mkdir()
-        metadata = out/'tmp'/('archive-metadata-'+uuid.uuid4().hex)
-        metadata.mkdir()
+        metadata = stage/'qc'
         try:
+            metadata.mkdir()
+            if source['chromosomes'] != ['chr'+str(i) for i in range(1,23)]:
+                raise ValueError('A permanent archive requires all 22 autosomes in order')
             files = []
             for chrom in source['chromosomes']:
                 counts = {}
@@ -256,45 +229,54 @@ def publish(out, archive):
                                   bytes=target.stat().st_size, sha256=sha(target)))
                 print('[HERV publish] '+chrom+' '+str(counts), flush=True)
             for name in PRODUCTS:
-                shutil.copy2(product_path(out,name), metadata/name)
-            # Freeze scientific identity in analysis, separate from mutable enrichment status.
-            summary = {k:v for k,v in summary.items() if k not in ('export','enrichment','report')}
+                shutil.copy2(product_path(out,name), product_path(stage,name))
+            # Publish scientific products and receipts as one self-contained directory.
+            summary = {k:v for k,v in summary.items() if k not in ('export','enrichment','report','publication')}
             summary.update(stable_bed='stable_loci.bed', reference_bed='reference_herv.bed')
             save_json(metadata/'summary.json', summary)
             manifest = {k:v for k,v in source.items() if k not in ('files','raw_coordinates','order')}
             manifest.update(schema=PUBLISH_SCHEMA, fields=FIELDS+['record_type'], files=files,
                 record_types=['segments','uncallable'],
                 order='record_type, sample, haplotype, family, start0; not globally coordinate-sorted',
-                runtime=str(out))
+                product_bytes={str(product_path(stage,n).relative_to(stage)): product_path(stage,n).stat().st_size
+                               for n in PRODUCTS})
             save_json(metadata/'export_manifest.json', manifest)
             checks = [(sha(p),p.relative_to(stage).as_posix()) for p in sorted(stage.rglob('*')) if p.is_file()]
-            checks += [(sha(p),p.relative_to(metadata).as_posix()) for p in sorted(metadata.rglob('*')) if p.is_file()]
             (metadata/'SHA256SUMS').write_text(''.join(h+'  '+p+'\n' for h,p in checks))
+            # Keep the human-readable report as well. Its availability does not
+            # determine whether the scientific archive is reusable.
+            report=out/'herv_scan.html'
+            if report.is_file():
+                from herv_cohort import HIGHLIGHT_START, HIGHLIGHT_END
+                html=report.read_text()
+                if HIGHLIGHT_START in html and HIGHLIGHT_END in html:
+                    html=html.split(HIGHLIGHT_START,1)[0]+html.split(HIGHLIGHT_END,1)[1]
+                (stage/'herv_scan.html').write_text(html)
+                (stage/'figures').mkdir()
+                for name in ('family_stability.png','pairwise_jaccard.png','sample_coverage.png'):
+                    src=out/'figures'/name
+                    if src.is_file():
+                        shutil.copy2(src,stage/'figures'/name)
             # Stage and validate all files before replacing the visible archive.
-            previous = out/'tmp'/('archive-before-'+uuid.uuid4().hex)
+            previous = archive.with_name('.'+archive.name+'.before-'+uuid.uuid4().hex)
             if archive.exists():
-                shutil.move(str(archive), str(previous))
-            receipt = out/'qc/archive'
-            receipt.parent.mkdir(parents=True,exist_ok=True)
-            old_receipt = out/'tmp'/('metadata-before-'+uuid.uuid4().hex)
+                if any(archive.iterdir()) and not (archive/'qc/export_manifest.json').is_file():
+                    raise ValueError('Refusing to replace an unrelated or legacy directory: '+str(archive))
+                archive.rename(previous)
             try:
                 stage.rename(archive)
-                if receipt.exists():receipt.rename(old_receipt)
-                metadata.rename(receipt)
             except BaseException:
-                if archive.exists():shutil.move(str(archive),str(out/'tmp'/('failed-publication-'+uuid.uuid4().hex)))
-                if previous.exists():shutil.move(str(previous),str(archive))
-                if old_receipt.exists() and not receipt.exists():old_receipt.rename(receipt)
+                if archive.exists():archive.rename(archive.with_name('.'+archive.name+'.failed-'+uuid.uuid4().hex))
+                if previous.exists():previous.rename(archive)
                 raise
             result = dict(status='complete', archive=str(archive), chromosome_tables=len(files), schema=PUBLISH_SCHEMA)
+            if previous.exists():result['previous_archive']=str(previous)
             save_json(out/'qc/publication.json',result)
             prune_duplicate_pdfs(out)
             return result
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
-            if metadata.exists():
-                shutil.rmtree(metadata)
 
 
 if __name__ == '__main__':

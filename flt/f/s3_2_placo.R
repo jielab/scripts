@@ -110,6 +110,7 @@ run_placo <- function() {
 
 # 数据读取与质控 ----------------------------------------------------
 read_placo <- function(file, label, qc_add) {
+  message(label, ": GWAS source = ", file)
   if (grepl("[.]gz$", file)) {
     dir.create(tempdir(), recursive = TRUE, showWarnings = FALSE)
     unpacked <- tempfile(pattern = "placo-gwas-", fileext = ".tsv")
@@ -128,6 +129,11 @@ read_placo <- function(file, label, qc_add) {
   chr <- pick(c("CHR", "CHROM", "CHROMOSOME"))
   pos <- pick(c("POS", "BP", "POSITION"))
   af_cols <- hdr[toupper(hdr) %in% c("EAF", "MAF")]
+  nhb <- Sys.getenv("FLT_FAST_PLUS") == "1"
+  if (nhb) {
+    af_cols <- hdr[toupper(hdr) == "EAF"]
+    if (length(af_cols) != 1L) stop(label, ": NHB requires one EAF column")
+  }
   d <- fread(file, select = unique(c(required, na.omit(c(chr, pos)), intersect("N",hdr), af_cols)))
   qc_add(label, "read", nrow(d))
   message(label, ": input = ", file)
@@ -155,6 +161,14 @@ read_placo <- function(file, label, qc_add) {
       stop(label, ": invalid ", column, " values (expected proportions, not percentages): ",
            paste(head(unique(raw[supplied & !valid]), 5L), collapse = ", "),
            ". See QC above; fix the frequency column before testing.")
+    }
+    if (nhb) {
+      if (!any(valid)) stop(label, ": no usable EAF after nonpalindromic SNV QC")
+      set(d, j = column, value = f)
+      if (column != "EAF") setnames(d, column, "EAF")
+      qc_add(label, "excluded_missing_EAF", sum(!valid))
+      af <- "EAF"
+      break
     }
     if (sum(valid) > best_count) {
       af <- column
@@ -198,7 +212,9 @@ harmonise_placo <- function(a, b, qc_add) {
   }
   if (Sys.getenv("FLT_FAST_PLUS")=="1") {
     bad <- bad | is.na(d$CHR1) | is.na(d$CHR2) | !is.finite(d$POS1) | !is.finite(d$POS2) | d$POS1<=0
-    if(!any(is.finite(d$EAF1)) || !any(is.finite(d$EAF2))) stop("Need formatted EAF for both NHB scans")
+    joint <- is.finite(d$EAF1) & is.finite(d$EAF2)
+    if (!any(joint & !bad)) stop("No coordinate-matched NHB SNPs with EAF in both scans")
+    bad <- bad | !joint
   }
   d <- d[!bad]
   qc_add("pair", "matching_coordinates", nrow(d))

@@ -17,21 +17,22 @@ Usage:
 
 Modules:
   catalogues                       Validate gnomAD and All of Us summary inputs.
-  run                              Three scans, then HERV highlights; requires completed HERV cohort.
+  run                              Three scans, then HERV highlights. Finish step 2 first.
+  run --scans-only                 Independent of step 2. Run highlights after both steps finish.
   scan | merge | verify            Process or validate one selected source.
   highlights                       Compute HERV enrichment from completed scans; report with allele3.paper.sh.
 
-Outputs: analysis/allele3/3.allele3_scan/<target>/{shards,metadata,jobs,logs,qc,tmp}, with tables and HTML at each target root.
-  Summary products: analysis/allele3/3.allele3_scan/<target>/.
-  Detailed products: analysis/allele3/3.allele3_scan/gnomad_detailed/.
+Runtime: analysis/allele3/3.allele3_scan/{jobs,logs,qc,tmp}/.
+  Summary products: data/annot/allele3/38/3.allele3_scan/<target>/.
+  Detailed products: data/annot/allele3/38/3.allele3_scan/gnomad_detailed/.
   Preserve shards, root-level tables/HTML and metadata together. HERV highlights
   write to 3.allele3_scan/herv_highlights. HERV inputs are read-only.
 
 Options:
-  --dir-in-herv_scan DIR           Read-only step 2 analysis directory.
-  --dir-out-allele3_scan DIR       Summary root [${ALLELE_ANALYSIS_ROOT}/3.allele3_scan].
+  --dir-in-herv_scan DIR           Permanent step 2 HERV directory.
+  --dir-out-allele3_scan DIR       Summary root [${ALLELE_ANNOTATION_ROOT}/3.allele3_scan].
                                   gnomad/ and allofus/ are created beneath it.
-  --dir-out-gnomad_detailed DIR    Detailed store [${ALLELE_ANALYSIS_ROOT}/3.allele3_scan/gnomad_detailed].
+  --dir-out-gnomad_detailed DIR    Detailed store [${ALLELE_ANNOTATION_ROOT}/3.allele3_scan/gnomad_detailed].
   --target gnomad|allofus|custom   Source for a single scan.
   --populations all|ALL|CSV        Summary default: all source strata; ALL selects pooled only.
   --mode summary|detailed          Scan mode; detailed supports gnomad.
@@ -51,8 +52,8 @@ Options:
   --help-full                      Show all engine options.
   -h, --help                       Show this help.
 
-Permanent paths above are defaults under the configured data root (HPC:
-  /work/sph-huangj/data). CLI directory options override environment defaults;
+Scan outputs default to /work/sph-huangj/analysis/allele3/. Input catalogues
+  are kept under data/. CLI directory options override environment defaults;
   explicit --out overrides the selected task output. Relative CLI paths use cwd.
   --replace FALSE (default) checks completion receipts and required files:
   complete outputs are reused; missing/incomplete scan products are generated
@@ -73,7 +74,16 @@ PUBLIC_ENTRY_HELP
         all) printf 'Use run for the complete workflow; see -h.\n' >&2; exit 2 ;;
     esac
 fi
-if [[ ${1:-} == run ]]; then shift; set -- all "$@"; fi
+if [[ ${1:-} == run ]]; then
+    shift
+    _scan_args=()
+    for _arg in "$@"; do
+        if [[ $_arg == --scans-only ]]; then export ALLELE3_DEFER_HERV=1
+        else _scan_args+=("$_arg");fi
+    done
+    set -- all "${_scan_args[@]}"
+    unset _arg _scan_args
+fi
 set -euo pipefail
 # Unqualified invocation selects all prepared stores; explicit source/mode selects one.
 if (($# == 0)) || [[ $1 == -* ]]; then
@@ -102,9 +112,9 @@ while (($#)); do
     case "$1" in
         --dir-in-herv_scan)
             [[ $# -ge 2 && -n $2 ]] || { echo 'Missing --dir-in-herv_scan value' >&2; exit 2; }
-            export ALLELE_HERV_SCAN_STORE=$2 HERV_OUT=$2; shift 2 ;;
+            export ALLELE_HERV_SCAN_STORE=$2; shift 2 ;;
         --dir-in-herv_scan=*)
-            export ALLELE_HERV_SCAN_STORE=${1#*=} HERV_OUT=${1#*=}; shift ;;
+            export ALLELE_HERV_SCAN_STORE=${1#*=}; shift ;;
         *) _herv_args+=("$1"); shift ;;
     esac
 done
@@ -160,20 +170,20 @@ main() {
         "$HOME/anaconda3/envs/allele3-evolution/bin/python3")
     local entry=$ROOT/f/summary_scan.py label=summary-scan
     if [[ $action == highlights ]]; then
-        ((explicit_store)) || store=${ALLELE_SUMMARY_STORE:-${ALLELE_ANALYSIS_ROOT}/3.allele3_scan}/herv_highlights
-        export WORKFLOW_LOG_DIR=$store/logs
+        ((explicit_store)) || store=${ALLELE_SUMMARY_STORE:-${ALLELE_ANNOTATION_ROOT}/3.allele3_scan}/herv_highlights
+        export WORKFLOW_LOG_DIR=$("$python" "$ROOT/f/product_paths.py" "$store" --kind logs)
         entry=$ROOT/f/herv_cohort.py; label=herv-highlights
-        args=(highlights --compute-only --herv-input-dir "${ALLELE_HERV_SCAN_STORE:-${ALLELE_ANALYSIS_ROOT}/2.herv_scan}" --target "$target" --out "$store" --replace "$replace" "${args[@]}")
+        args=(highlights --compute-only --herv-input-dir "${ALLELE_HERV_SCAN_STORE:-${ALLELE_ANNOTATION_ROOT}/2.herv_scan}" --target "$target" --out "$store" --replace "$replace" "${args[@]}")
     elif [[ $scan_mode == detailed ]]; then
         [[ $target == gnomad ]] || fail '--mode detailed supports --target gnomad only'
         [[ $action != merge ]] || fail '--mode detailed supports scan and verify; scan performs its own completion checks'
-        ((explicit_store)) || store=${ALLELE_SCAN_STORE:-${ALLELE_ANALYSIS_ROOT}/3.allele3_scan/gnomad_detailed}
-        export WORKFLOW_LOG_DIR=$store/logs
+        ((explicit_store)) || store=${ALLELE_SCAN_STORE:-${ALLELE_ANNOTATION_ROOT}/3.allele3_scan/gnomad_detailed}
+        export WORKFLOW_LOG_DIR=$("$python" "$ROOT/f/product_paths.py" "$store" --kind logs)
         entry=$ROOT/f/scan_store.py; label=scan-${action//,/-}
         args=("$action" --out "$store" --replace "$replace" "${args[@]}")
         if ((full_help)); then entry=$ROOT/f/scan.py; args=(--help); fi
     else
-        ((explicit_store)) || store=${ALLELE_SUMMARY_STORE:-${ALLELE_ANALYSIS_ROOT}/3.allele3_scan}/$target
+        ((explicit_store)) || store=${ALLELE_SUMMARY_STORE:-${ALLELE_ANNOTATION_ROOT}/3.allele3_scan}/$target
         export WORKFLOW_LOG_DIR=$("$python" "$ROOT/f/product_paths.py" "$store" --kind logs)
         args=("$action" --target "$target" --out "$store" --replace "$replace" "${args[@]}")
         if ((full_help)); then args=(--help); fi

@@ -150,7 +150,8 @@ def main(argv=None):
             from product_paths import data_path
             receipt = data_path(store, 'qc')/'published_scan.json'
             published = json.loads(receipt.read_text()).get('files', []) if receipt.is_file() else []
-            if not published or any(not (store/name).is_file() for name in published) or not (store/'index.html').is_file():
+            if (not published or any(not (store/name).is_file() for name in published)
+                    or not all((store/name).is_file() for name in ('index.html','PRODUCT.json','SHA256SUMS'))):
                 publish_scan(store)
                 from product_paths import write_inventory
                 write_inventory(store)

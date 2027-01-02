@@ -97,7 +97,7 @@ def regions(a,tmp):
             if c in out:
                 out[c].write(f'{l}\t{r}\t{i}\n')
                 counts[c+':'+str(i)]+=1
-        root=Path(os.getenv('ALLELE_HERV_SCAN_STORE',a.root/'2.herv_scan'))
+        root=__import__('product_paths').defaults()['herv']
         candidates=[os.getenv('ALLELE_HERV_REFERENCE_BED'),root/'reference_herv.bed',root/'data/reference_herv.bed',root/'qc/archive/reference_herv.bed']
         bed=next((Path(p) for p in candidates if p and Path(p).is_file()),None)
         rpt=bed or Path(os.getenv('ALLELE_ERV_JOINED',''))
@@ -128,8 +128,12 @@ def matched_tests(blocks,dest):
     for k,b in blocks.groupby(['design','comparison','measurement']):
         l,r,w=b.left_sum.sum(),b.right_sum.sum(),b.weight.sum()
         if w==0:continue
-        with np.errstate(invalid='ignore',divide='ignore'):
-            effect=jk((l-r)/w,((l-r)-(b.left_sum-b.right_sum))/(w-b.weight))
+        # A single contributing chromosome leaves no denominator when omitted.
+        # Keep its estimate and report unavailable uncertainty even for object dtypes.
+        remaining=(w-b.weight).to_numpy(dtype=float)
+        numerator=((l-r)-(b.left_sum-b.right_sum)).to_numpy(dtype=float)
+        loo=np.divide(numerator,remaining,out=np.full(len(b),np.nan),where=remaining>0)
+        effect=jk((l-r)/w,loo)
         diag=k[0]=='affinity' and k[2]!='higher_observed'
         ok=len(b)>=15 and b.weight.max()/w<=.2
         if not ok or diag:effect['p']=np.nan

@@ -113,6 +113,7 @@ Additional options:
   --ygb-eaf AUTO|TRUE|FALSE        Fill missing final GRCh38 EAF from pooled YGB ALT AF [AUTO].
                                   AUTO activates for main or if a YGB panel is present. Use FALSE to opt out.
   --dir-ygb DIR                    GRCh38 PVAR directory [data/gen/ygb/38/imp].
+  --replace-ygb TRUE|FALSE         Recompute only marked proxies and missing EAF from the selected panel.
   --dir-eaf DIR                    YGB AF VCFs [same directory as --dir-ygb].
   --palindromic skip|forward       Skip strand-ambiguous pairs [skip]. Use forward only for known plus strand.
   --fill-eaf TRUE|FALSE            Legacy study-MAF inference [FALSE]. Separate from --ygb-eaf.
@@ -275,6 +276,7 @@ ygb_cache="${GWAS_YGB_CACHE:-}"
 ygb_strand=skip
 eaf_audit=FALSE
 round_existing=FALSE
+replace_ygb=FALSE
 eaf_source=ygb
 raf_root="$GWAS_DATA_ROOT/annot/raf"
 gnomad_af=AF
@@ -498,6 +500,7 @@ while [[ $# -gt 0 ]]; do
         --palindromic) need_arg_value "$1" "${2-}"; ygb_strand="$2"; shift 2 ;;
         --audit-only) need_arg_value "$1" "${2-}"; eaf_audit="${2^^}"; shift 2 ;;
         --round-existing) need_arg_value "$1" "${2-}"; round_existing="${2^^}"; shift 2 ;;
+        --replace-ygb) need_arg_value "$1" "${2-}"; replace_ygb="${2^^}"; shift 2 ;;
         --fill-eaf)
             fill_eaf_explicit=1
 			need_arg_value "$1" "${2-}"
@@ -777,6 +780,10 @@ elif [[ $fill_eaf_explicit == 1 && $ygb_eaf == AUTO ]]; then
 fi
 [[ $ygb_eaf =~ ^(AUTO|TRUE|FALSE)$ && $ygb_strand =~ ^(skip|forward)$ &&
    $eaf_audit =~ ^(TRUE|FALSE)$ && $round_existing =~ ^(TRUE|FALSE)$ ]] || { echo 'Invalid YGB EAF options.' >&2; exit 2; }
+if [[ ! $replace_ygb =~ ^(TRUE|FALSE)$ || ( $replace_ygb == TRUE && ( $step != add-eaf || $round_existing == TRUE ) ) ]]; then
+    echo 'Use --replace-ygb TRUE only with add-eaf and without rounding.' >&2; exit 2
+fi
+export GWAS_REPLACE_YGB="$replace_ygb"
 if [[ $step != add-eaf && ( $round_existing == TRUE || $eaf_audit == TRUE ) ]]; then
     echo 'Use --round-existing or --audit-only with add-eaf.' >&2; exit 2
 fi

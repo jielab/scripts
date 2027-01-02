@@ -571,7 +571,7 @@ def main():
     if a.ensure_rank and (a.action!='reich' or a.out or a.source or a.chroms!='autosome'):
         p.error('Automatic rank preparation requires the default Reich paths and all autosomes')
     a.source=a.source or a.root/'main/rank_gradient/source'
-    a.scan_root=a.scan_root or a.root/'3.allele3_scan'
+    a.scan_root=a.scan_root or __import__('product_paths').defaults()['summary']
     parts=CH if a.chroms=='autosome' else ['chr'+x.removeprefix('chr') for x in a.chroms.split(',')]
     if len(parts)!=len(set(parts)) or not set(parts)<=set(CH):p.error('Use autosome or 21,22 etc.')
     a.chrs=[c for c in CH if c in parts]

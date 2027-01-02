@@ -4723,7 +4723,7 @@ def report_load_json(path):
 
 def report_cohort_context(analysis_root):
     """Describe the current sequence reconstruction cohort, never legacy genotype burden."""
-    cohort = Path(os.environ.get("ALLELE_HERV_SCAN_STORE", str(Path(analysis_root)/"2.herv_scan")))
+    cohort = __import__('product_paths').defaults()['herv']
     summary = report_load_json(cohort/"qc/summary.json")
     if summary.get("status") not in {"complete", "partial"}:
         return "<h2>Sequence reconstruction cohort</h2><p>Current HERV cohort summary is not yet available.</p>"

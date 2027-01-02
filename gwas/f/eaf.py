@@ -14,11 +14,12 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+import time
 from collections import Counter
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]/"0f"))
-sys.path.insert(0, str(HERE.parents[1]/"gen/f"))
+sys.path.append(str(HERE.parents[1]/"gen/f"))
 import make_af
 from chromosome_selection import AUTOSOMES
 from frequency import pipe, stamp, lock, par_bounds
@@ -31,13 +32,15 @@ ROOT = Path(os.environ["GWAS_DATA_ROOT"])
 ANALYSIS = Path(os.environ["GWAS_ANALYSIS_ROOT"])/"format"
 SOURCE = Path(os.getenv("GWAS_YGB_PVAR") or ROOT/"gen/ygb/38/imp").resolve()
 CACHE = Path(os.getenv("GWAS_YGB_CACHE") or SOURCE).resolve()
+LIFT = SOURCE == (ROOT/"gen/ygb/38/imp.LIFT").resolve()
+REPLACE = os.getenv("GWAS_REPLACE_YGB")=="TRUE"
 STRAND = os.getenv("GWAS_YGB_STRAND","skip")
 MODE = os.getenv("GWAS_YGB_EAF","AUTO")
 BOUNDS = par_bounds("38")
 SUFFIXES = (".ygb.json", ".ygb.rows.tsv.gz")
 FIELDS = ("GWAS Status total missing_before filled remaining invalid_existing ALT REF "
           "palindromic pair_mismatch multiple_records multiallelic no_position no_chromosome no_AF "
-          "invalid_pair unresolved_ref proxy_boundary rounded_to_one hits37 hits38 changed_rows Backup Error").split()
+          "invalid_pair unresolved_ref proxy_boundary rounded_to_one hits37 hits38 changed_rows replaced Backup Error").split()
 
 
 def engine():
@@ -47,11 +50,13 @@ def engine():
     tag=base/"pvar_eaf.json"
     with lock(base/"pvar_eaf.lock"):
         compiler=os.getenv("CXX") or "g++"
-        sig=json.dumps([stamp(CPP),stamp(HEADER),compiler])
+        lib=Path(sys.prefix)/"lib/libz.so.1"
+        zlib=str(lib) if lib.is_file() else "-lz"
+        sig=json.dumps([stamp(CPP),stamp(HEADER),compiler,zlib])
         if not binary.is_file() or not tag.is_file() or tag.read_text()!=sig:
             with tempfile.TemporaryDirectory(dir=base) as tmp:
                 new=Path(tmp)/binary.name
-                sp.run([compiler,"-std=c++17","-O3",str(CPP),"-lz","-o",str(new)],check=True)
+                sp.run([compiler,"-std=c++17","-O3",str(CPP),zlib,"-o",str(new)],check=True)
                 new.replace(binary)
                 tag.write_text(sig)
     return str(binary)
@@ -61,7 +66,11 @@ def signature(build="38", *, reference=False):
     files={}
     if reference and str(build)=="38" and MODE!="FALSE":
         files={k[3:]:stamp(p) for k,p in make_af.discover(SOURCE,CHROMS).items()}
-    return dict(mode=MODE,build=str(build),source=str(SOURCE),cache=str(CACHE),strand=STRAND,
+    extra={}
+    if files and LIFT:
+        if CACHE!=SOURCE:raise ValueError("Use imp.LIFT for both input and AF cache")
+        extra={k:[stamp(SOURCE/("chr"+k+"."+ext)) for ext in ("pvar","pgen","psam")] for k in files}
+    return dict(mode=MODE,build=str(build),source=str(SOURCE),cache=str(CACHE),strand=STRAND,lift=extra,
                 pvars=files,par=BOUNDS,engine=[stamp(CPP),stamp(HEADER)],helper=stamp(__file__),
                 exporter=make_af.implementation())
 
@@ -109,7 +118,8 @@ class LazyPanel:
                     if not files:
                         raise ValueError(f"Missing EAF but no GRCh38 YGB chr*.pvar in {SOURCE}. "
                                          "Provide --dir-ygb or use --ygb-eaf FALSE during format.")
-                    receipts=make_af.ensure(files,CACHE,jobs=self.jobs,mode="ygb",split_x=True)
+                    receipts=make_af.ensure(files,CACHE,jobs=min(3,self.jobs) if LIFT else self.jobs,
+                                            mode="pgen" if LIFT else "ygb",split_x=True)
                     self.ready=(sig,self.blank[1],{k[3:]:v for k,v in receipts.items()})
                     verify_panel(self.ready)
                 except Exception as exc:
@@ -133,19 +143,23 @@ def read_stats(path):
     return {k:int(v) for k,v in (line.split("\t") for line in path.read_text().splitlines())}
 
 
-def run_pass(src,work,panel,round_values,write=True):
+def run_pass(src,work,panel,round_values,write=True,prior=None):
     sig,exe,receipts=panel
     path=work/src.name
     root=str(CACHE) if receipts else "-"
     mask=work/"rows.gz"
     cmd=[exe,"transform",str(src),str(work/"stats"),str(mask) if write else "-",root,
          ",".join(receipts),str(int(round_values)),STRAND,str(int(write)),*BOUNDS]
+    if prior:cmd.append(prior["mask"][0])
     if write:
         with path.open("wb") as out:
             pipe([cmd,bgzip_cmd(int(os.getenv("GWAS_CLEAN_COMP_THREADS","1")))],out)
     else:
         sp.run(cmd,check=True)
     qc=Counter(read_stats(work/"stats"))
+    if prior and (qc["replaced"]!=prior["proxy_total"] or stamp(prior["mask"][0])!=prior["mask"]
+                  or stamp(src)!=prior["output"] or qc["total"]!=prior["counts"]["total"]):
+        raise ValueError(f"Proxy provenance mismatch: {src}")
     if sig["build"]=="38" and (qc["hits37"]>=2 or (qc["hits37"] and qc["hits38"])):
         raise ValueError(f"GRCh37 or mixed sentinel positions in {src}. Check the build before repair.")
     if qc["missing_before"]!=qc["filled"]+qc["remaining"] or qc["filled"]!=qc["ALT"]+qc["REF"]:
@@ -190,6 +204,20 @@ def refresh_log(src,new,work,qc):
         dst.write(f"YGB_EAF\tfilled={qc['filled']}\tremaining={qc['remaining']}\n".encode())
     shutil.copymode(log,out)
     return out
+
+
+def replacement(prefix,src):
+    if not REPLACE:return None
+    meta=Path(str(prefix)+SUFFIXES[0])
+    mask=Path(str(prefix)+SUFFIXES[1])
+    if not meta.exists():
+        if mask.exists() or any(prefix.parent.glob("before-eaf-*")):
+            raise ValueError(f"Missing previous EAF metadata: {meta}")
+        return None
+    data=json.loads(meta.read_text())
+    if data["output"]!=stamp(src) or data["mask"]!=stamp(mask) or mask.is_symlink():
+        raise ValueError(f"Stale EAF provenance: {src}")
+    return data if data["proxy_total"] else None
 
 
 def previous_proxy(prefix,src):
@@ -253,26 +281,27 @@ def process(src,prefix,panel,*,repair=False,audit=False,round_values=True,report
         build=recorded_build(src,src.parent.parent)
         if build not in ("NA","38") or (build=="NA" and os.getenv("GWAS_EAF_EXPECTED")!="38"):
             raise ValueError(f"Need GRCh38 output metadata or explicit --grch 38. Found {build}: {src}")
+    prior=replacement(prefix,src) if repair or audit else None
     with tempfile.TemporaryDirectory(prefix=".ygb-",dir=src.parent) as tmp:
         work=Path(tmp)
         # JSON formatting already counted missing/invalid EAF after ID normalization.
         # A clean standalone file needs just one scan, no reference and no rewrite.
         clean=(report is not None and str(report["check"].get("EAF_missing_or_invalid"))=="0")
         if not clean and (lazy.enabled or repair or audit):
-            check=run_pass(src,work,panel,False,False)
+            check=run_pass(src,work,panel,False,False,prior)
             if stamp(src)!=before:raise RuntimeError("GWAS changed during preflight")
             if check["missing_before"]:
                 panel=lazy.resolve()
             if audit or (repair and not round_values and not check["missing_before"]):
-                qc=run_pass(src,work,panel,False,False) if panel[2] else check
+                qc=run_pass(src,work,panel,False,False,prior) if panel[2] else check
                 if stamp(src)!=before:raise RuntimeError("GWAS changed during audit")
                 return dict(qc,Status="AUDIT" if audit else "UNCHANGED")
         sig=panel[0]
-        qc=run_pass(src,work,panel,round_values)
+        qc=run_pass(src,work,panel,round_values,prior=prior)
         if stamp(src)!=before:raise RuntimeError("GWAS changed during write")
         changed=bool(qc["changed_rows"])
-        if repair and not changed:return dict(qc,Status="UNCHANGED")
-        old=previous_proxy(prefix,src) if report is None else None
+        if repair and not changed and not prior:return dict(qc,Status="UNCHANGED")
+        old=previous_proxy(prefix,src) if report is None and not prior else None
         new=work/src.name if changed else src
         pairs=[]
         if changed:
@@ -290,6 +319,8 @@ def process(src,prefix,panel,*,repair=False,audit=False,round_values=True,report
             sig=old["panel"]
         if old and old["panel"]["pvars"]!=sig["pvars"]:
             raise ValueError("Would mix existing YGB proxies with a different panel. Reformat from raw.")
+        if old and old["panel"].get("lift") and old["panel"]["lift"]!=sig.get("lift"):
+            raise ValueError("Panel changed. Use --replace-ygb TRUE.")
         if old:
             merge_masks(mask,work/"rows.gz",work/"merged.gz")
         state=dict(panel=sig,output=projected(src,new),mask=projected(mask,work/"rows.gz"),
@@ -330,6 +361,22 @@ def trait_lock(prefix):
     finally:os.close(fd)
 
 
+@contextmanager
+def summary_lock(path):
+    deadline=time.monotonic()+120
+    while True:
+        try:
+            path.mkdir()
+            break
+        except FileExistsError:
+            if time.monotonic()>deadline:raise TimeoutError(path)
+            time.sleep(.2)
+    try:
+        yield
+    finally:
+        path.rmdir()
+
+
 def batch(project,label,category,selection,jobs,audit,round_values):
     if not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*",x) for x in (label,category)):
         raise ValueError("Invalid label/category")
@@ -340,6 +387,24 @@ def batch(project,label,category,selection,jobs,audit,round_values):
     if not tags or len(set(tags))!=len(tags) or any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*",t) for t in tags):
         raise ValueError(f"Empty or invalid GWAS selection in {root}")
     panel=prepare(jobs=jobs)
+    if os.getenv("GWAS_EAF_SCREEN"):
+        def scan(tag):
+            src=root/tag/"gwas"/(tag+".gz")
+            before=stamp(src)
+            with tempfile.TemporaryDirectory() as tmp:
+                prior=replacement(root/tag/"qc"/tag,src)
+                qc=run_pass(src,Path(tmp),panel.blank,False,False,prior)
+            if before!=stamp(src):raise RuntimeError(f"Changed during screening: {src}")
+            return tag,[qc["missing_before"],qc["total"]]
+        slots=int(os.getenv("LSB_DJOB_NUMPROC","1"))
+        panel.jobs=max(1,min(8,slots//2))
+        with ThreadPoolExecutor(max_workers=panel.jobs) as pool:
+            counts=dict(pool.map(scan,tags))
+        if any(n for n,total in counts.values()):
+            print("[EAF] Preparing shared AF reference before dispatch",flush=True)
+            panel.resolve()
+        Path(os.environ["GWAS_EAF_SCREEN"]).write_text(json.dumps(counts))
+        return
     os.environ["GWAS_EAF_AUDIT"]="TRUE" if audit else "FALSE"
     print(f"[YGB] {len(tags)} GWAS. Checking missing EAF before loading the reference. Pooled YGB frequencies are proxies.",flush=True)
     def one(tag):
@@ -358,7 +423,7 @@ def batch(project,label,category,selection,jobs,audit,round_values):
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         rows=list(pool.map(one,tags))
     out=ANALYSIS/f"{label}.{category}.eaf{'-audit' if audit else ''}.tsv"
-    with lock(out.with_suffix(".lock")):
+    with summary_lock(out.with_suffix(".lockdir")):
         merged={}
         if selection not in ("","all") and out.is_file():
             with out.open() as inp:

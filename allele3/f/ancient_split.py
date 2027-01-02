@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-import uuid
 import fcntl
 import gzip
 import itertools
@@ -14,13 +13,10 @@ import sys as _path_sys
 _path_sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "0f"))
 from workflow_paths import configured_path
 from workflow_mode import resolve_mode
-from workflow_layout import new_run_dir
 import re
 import shlex
 import shutil
 import subprocess
-from command_jobs import execute_script
-from submit_jobs import wait_lsf
 import tempfile
 
 SCHEMA = 2
@@ -39,6 +35,7 @@ def state(path):
 
 def save(path, data):
     p = Path(path)
+    p.parent.mkdir(exist_ok=True,parents=True)
     temp = p.with_suffix(p.suffix + '.partial')
     temp.write_text(json.dumps(data, indent=2) + '\n')
     temp.replace(p)
@@ -197,71 +194,255 @@ def chromosome(args, chrom, source_state, scratch):
     return prefix38
 
 
-def worker(args):
-    job_id = os.environ.get('LSB_JOBID') if args.submit == 'hpc' else str(os.getpid())
-    if args.submit == 'hpc':
-        if not job_id: raise RuntimeError('HPC worker requires an LSF allocation')
-        if int(os.environ.get('LSB_DJOB_NUMPROC', '0')) < args.jobs*args.threads: raise RuntimeError('Insufficient allocated CPU slots')
-    for name in ('plink2','liftOver','sort'):
-        if not shutil.which(name): raise RuntimeError('Missing executable: '+name)
-    for path in (Path(args.out37)/'pfile',Path(args.out38)/'pfile',str(Path(args.runtime)/'logs'),args.scratch_root):
-        Path(path).mkdir(parents=True,exist_ok=True)
-    with (Path(args.out38)/'.ancient_split.lock').open('a') as lock, tempfile.TemporaryDirectory(prefix='ancient-split-'+job_id+'-',dir=args.scratch_root) as temp:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        # QC lives only under analysis; never recreate dataset compatibility links.
-        for build, directory in (('37',args.out37),('38',args.out38)):
-            old=Path(directory)/'.ancient_split';new=Path(args.runtime)/'qc'/build
-            new.parent.mkdir(parents=True,exist_ok=True)
-            if old.is_symlink():
-                if old.resolve()!=new.resolve():raise ValueError('Unexpected ancient QC link: '+str(old))
-                old.unlink()
-            elif old.exists():
-                if new.exists():raise ValueError('Both ancient QC layouts exist: '+str(old))
-                old.rename(new)
-            new.mkdir(parents=True,exist_ok=True)
+ORDER=[str(i) for i in range(1,23)]+['X','Y','MT']
+SUFFIXES=('.pgen','.pvar','.psam')
 
-        scratch=Path(temp)
-        progress=Path(args.out38)/'ancient.prepare.inprogress'
-        progress.write_text(('LSF job ' if args.submit == 'hpc' else 'Local PID ')+job_id+'\n')
-        source=[state(args.input_prefix+s) for s in ('.pgen','.pvar','.psam')]
-        for p in (args.chain,args.fasta,args.fasta+'.fai'):state(p)
-        if args.fasta.endswith(('.gz','.bgz','.bgzf')):state(args.fasta+'.gzi')
-        available=set(canonical(r[0]) for r in rows(args.input_prefix+'.pvar'))
-        order=list(map(str,range(1,23)))+['X','Y','MT']
-        chosen=[c for c in order if c in available] if args.chromosomes=='auto' else [canonical(c) for c in args.chromosomes.split(',')]
-        if not chosen or len(set(chosen))!=len(chosen) or set(chosen)-available:raise ValueError('Missing or duplicate requested chromosomes')
-        if args.chromosomes=='auto' and available-set(order):raise ValueError('Unsupported contigs: '+str(available-set(order)))
-        print('Chromosomes: '+','.join(chosen)+'; scratch='+str(scratch),flush=True)
+
+def label(c):
+    return 'chr'+('M' if c=='MT' else c)
+
+
+def requested(args):
+    if args.chromosomes=='auto':return ORDER
+    chosen=[canonical(c.strip()) for c in args.chromosomes.split(',')]
+    if not chosen or len(set(chosen))!=len(chosen) or set(chosen)-set(ORDER):
+        raise ValueError('Provide unique chromosomes 1-22, X, Y or MT')
+    return chosen
+
+
+def source_state(args):
+    return [state(args.input_prefix+s) for s in SUFFIXES]
+
+
+def split_plan(args):
+    # Discover actual contigs from the large PVAR on a compute node.
+    # Empty automatic slots exit before invoking PLINK or creating pfiles.
+    jobs=[dict(key='prepare',parents=[],slots=1)]
+    for i,c in enumerate(requested(args)):
+        parents=['prepare']
+        if i>=args.jobs:parents.append(jobs[1+i-args.jobs]['key'])
+        jobs.append(dict(key=label(c),parents=parents,slots=args.threads))
+    jobs.append(dict(key='merge',parents=[j['key'] for j in jobs[1:]],slots=1))
+    for job in jobs:job['name']='allele3.ancient.split.'+job['key']
+    return dict(queue=args.queue,output=args.out38,job_count=len(jobs),jobs=jobs,
+                chromosomes=args.chromosomes,maximum_running=args.jobs,
+                note='In auto mode, absent contigs are skipped using the preparation inventory.')
+
+
+def setup(args):
+    for build, directory in (('37',args.out37),('38',args.out38)):
+        new=Path(args.runtime)/'qc'/build
+        old=Path(directory)/'.ancient_split'
+        new.parent.mkdir(parents=True,exist_ok=True)
+        if old.is_symlink():
+            if old.resolve()!=new.resolve():raise ValueError('Unexpected ancient QC link: '+str(old))
+            old.unlink()
+        elif old.exists():
+            if new.exists():raise ValueError('Both ancient QC layouts exist: '+str(old))
+            old.rename(new)
+        new.mkdir(parents=True,exist_ok=True)
+        (Path(directory)/'pfile').mkdir(parents=True,exist_ok=True)
+    (Path(args.runtime)/'logs').mkdir(exist_ok=True)
+    source=source_state(args)
+    resources=lift_resources(args)
+    available={canonical(row[0]) for row in rows(args.input_prefix+'.pvar')}
+    if not available:raise ValueError('Empty ancient source panel')
+    if args.chromosomes=='auto' and available-set(ORDER):
+        raise ValueError('Unsupported contigs: '+str(available-set(ORDER)))
+    if args.chromosomes!='auto' and set(requested(args))-available:
+        raise ValueError('Missing chromosomes: '+str(set(requested(args))-available))
+    chosen=[c for c in requested(args) if c in available]
+    if source!=source_state(args) or resources!=lift_resources(args):
+        raise ValueError('Source or reference changed during inventory')
+    print('Selected chromosomes:',','.join(chosen),flush=True)
+    return dict(source=source,resources=resources,chosen=chosen,complete=set(chosen)==available)
+
+
+def verify_resources(args,info):
+    if source_state(args)!=info['source'] or lift_resources(args)!=info['resources']:
+        raise ValueError('Inputs changed during preparation. Resubmit the split.')
+
+
+def part_state(args,stage):
+    outputs=[state(Path(d)/'pfile'/(stage+s)) for d in (args.out37,args.out38) for s in SUFFIXES]
+    if any(f[1]<=0 for f in outputs):raise ValueError('Empty chromosome product '+stage)
+    return outputs
+
+
+def merge_panel(args,info,scratch,progress):
+    source=info['source']
+    chosen=info['chosen']
+    prefixes=[]
+    for stage in (label(c) for c in requested(args)):
+        marker=args.session/(stage+'.json')
+        if not marker.is_file():raise RuntimeError('Missing chromosome completion: '+stage)
+        check=json.loads(marker.read_text())
+        required=stage in [label(c) for c in chosen]
+        if check.get('session')!=str(args.session) or check.get('stage')!=stage or check.get('skipped')!= (not required):
+            raise RuntimeError('Mismatched chromosome receipt: '+stage)
+        if not required:continue
+        if part_state(args,stage)!=check['outputs']:raise RuntimeError('Changed chromosome products: '+stage)
+        prefixes.append(Path(args.out38)/'pfile'/stage)
+    verify_resources(args,info)
+    if not info['complete']:
+        print('Subset complete. Whole-panel marker retained until a complete rebuild.',flush=True)
+        return
+    # Preserve the original global PGEN variant order, including failed liftOver sentinel rows.
+    identity=dict(schema=SCHEMA,source=source,parts=[state(str(p)+'.pvar') for p in prefixes])
+    final=Path(args.out38)/'ancient'
+    outputs=[Path(str(final)+s) for s in SUFFIXES]
+    receipt=Path(args.out38)/'ancient.prepare.json'
+    if not reusable(receipt,identity,outputs,args.replace):
+        streams={c:iter(rows(str(prefix)+'.pvar')) for c,prefix in zip(chosen,prefixes)}
+        with open(args.input_prefix+'.pvar') as src,(scratch/'ancient.pvar').open('w') as dst:
+            for line in src:
+                if line.startswith('##reference='):continue
+                if line.startswith('#CHROM'):dst.write('##reference=GRCh38\n')
+                if line.startswith('#'):dst.write(line);continue
+                original=line.rstrip('\n').split('\t')
+                mapped=next(streams[canonical(original[0])],None)
+                if mapped is None or canonical(mapped[0])!=canonical(original[0]) or mapped[2:5]!=original[2:5]:
+                    raise ValueError('Split PVAR variant order/alleles changed')
+                original[1]=mapped[1]
+                dst.write('\t'.join(original)+'\n')
+        if any(next(it,None) is not None for it in streams.values()):raise ValueError('Extra split rows')
+        verify_resources(args,info)
+        publish(scratch/'ancient.pvar',outputs[1])
+        link(args.input_prefix+'.pgen',outputs[0])
+        link(args.input_prefix+'.psam',outputs[2])
+    verify_resources(args,info)
+    record(receipt,identity,outputs,build='GRCh38',complete=True,resources=info['resources'])
+    progress.unlink()
+    print('COMPLETE '+str(receipt),flush=True)
+
+
+def worker(args,stage):
+    if args.submit=='hpc':
+        if not os.environ.get('LSB_JOBID'):raise RuntimeError('No LSF allocation')
+        if stage.startswith('chr') and int(os.environ.get('LSB_DJOB_NUMPROC',args.threads))<args.threads:
+            raise RuntimeError('Insufficient PLINK CPU slots')
+    session=args.session
+    plan=json.loads((session/'plan.json').read_text())
+    if stage not in {j['key'] for j in plan['jobs']} or plan['options']!=options(args) or plan['code']!=code_stamp():
+        raise RuntimeError('Split code, options or requested stages changed. Resubmit.')
+    out=Path(args.out38)
+    out.mkdir(parents=True,exist_ok=True)
+    progress=out/'ancient.prepare.inprogress'
+    ready=session/'prepared.json'
+    with (out/'.ancient_split.lock').open('a') as lock, (session/(stage+'.lock')).open('a') as own:
+        fcntl.flock(own,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(lock,fcntl.LOCK_SH if stage.startswith('chr') else fcntl.LOCK_EX)
+        if stage=='prepare':
+            ready.unlink(missing_ok=True)
+            info=setup(args)
+            save(progress,dict(session=str(session)))
+            save(ready,info)
+            return
+        if args.submit=='hpc':
+            parents=['prepare'] if stage!='merge' else [label(c) for c in requested(args)]
+            failed=[p for p in parents if not (session/(p+'.success')).is_file()]
+            if failed:raise RuntimeError('Unsuccessful prerequisite jobs: '+', '.join(failed))
+        if not ready.is_file() or not progress.exists() or json.loads(progress.read_text()).get('session')!=str(session):
+            raise RuntimeError('Missing preparation or another submission owns this panel.')
+        info=json.loads(ready.read_text())
+        verify_resources(args,info)
+        Path(args.scratch_root).mkdir(exist_ok=True,parents=True)
+        with tempfile.TemporaryDirectory(prefix=stage+'-',dir=args.scratch_root) as td:
+            if stage=='merge':
+                merge_panel(args,info,Path(td),progress)
+                return
+            marker=session/(stage+'.json')
+            marker.unlink(missing_ok=True)
+            chrom=canonical(stage)
+            skipped=chrom not in info['chosen']
+            stats=[]
+            if skipped:
+                print('SKIP absent contig',stage,flush=True)
+            else:
+                chromosome(args,chrom,info['source'],Path(td))
+                verify_resources(args,info)
+                stats=part_state(args,stage)
+            save(marker,dict(stage=stage,session=str(session),skipped=skipped,outputs=stats))
+
+
+def options(args):
+    return {k:v for k,v in vars(args).items() if k not in ('session','stage','plan_only','wait')}
+
+
+def code_stamp():
+    import hashlib
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def dispatch(args):
+    from stage_jobs import launch,session_dir
+    plan=split_plan(args)
+    if args.plan_only:
+        plan['reuse']=reusable_panel(args)
+        if plan['reuse']:plan.update(jobs=[],job_count=0)
+        print(json.dumps(plan,indent=2))
+        return
+    if reusable_panel(args):return
+    if args.submit=='hpc' and os.getenv('LSB_JOBID'):
+        raise RuntimeError('Submit from the login host, or use --submit local inside an allocation')
+    session=args.session=session_dir(args.runtime)
+    plan.update(options=options(args),code=code_stamp())
+    save(session/'plan.json',plan)
+    if args.submit=='local':
+        worker(args,'prepare')
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            prefixes=list(pool.map(lambda c:chromosome(args,c,source,scratch),chosen))
-        if source != [state(args.input_prefix+s) for s in ('.pgen','.pvar','.psam')]:raise ValueError('Source pfile changed during preparation')
-        # Reconstruct original global row order, reusing the original whole PGEN.
-        # This avoids merge/sort changes and preserves -1 sentinel rows exactly.
-        if set(chosen)==available:
-            identity=dict(schema=SCHEMA,source=source,parts=[state(str(p)+'.pvar') for p in prefixes])
-            final=Path(args.out38)/'ancient'
-            outputs=[Path(str(final)+s) for s in ('.pgen','.pvar','.psam')]
-            receipt=Path(args.out38)/'ancient.prepare.json'
-            if not reusable(receipt,identity,outputs,args.replace):
-                receipt.unlink(missing_ok=True)
-                streams={c:iter(rows(str(prefix)+'.pvar')) for c,prefix in zip(chosen,prefixes)}
-                with open(args.input_prefix+'.pvar') as src,(scratch/'ancient.pvar').open('w') as dst:
-                    for line in src:
-                        if line.startswith('##reference='):continue
-                        if line.startswith('#CHROM'):dst.write('##reference=GRCh38\n')
-                        if line.startswith('#'):dst.write(line);continue
-                        original=line.rstrip('\n').split('\t')
-                        mapped=next(streams[canonical(original[0])])
-                        if canonical(mapped[0])!=canonical(original[0]) or mapped[2:5]!=original[2:5]:raise ValueError('Split PVAR variant order/alleles changed')
-                        original[1]=mapped[1];dst.write('\t'.join(original)+'\n')
-                if any(next(it,None) is not None for it in streams.values()):raise ValueError('Extra split rows')
-                publish(scratch/'ancient.pvar',outputs[1])
-                link(args.input_prefix+'.pgen',outputs[0]);link(args.input_prefix+'.psam',outputs[2])
-                record(receipt,identity,outputs,build='GRCh38',complete=True)
-            progress.unlink()
-            print('COMPLETE '+str(receipt),flush=True)
-        else:
-            print('Selected chromosomes complete; whole-panel marker retained until all chromosomes are prepared.',flush=True)
+            list(pool.map(lambda c:worker(args,label(c)),requested(args)))
+        worker(args,'merge')
+        return
+    base=[_path_sys.executable,'-u',str(Path(__file__).resolve()),'--session',str(session)]
+    for k,v in options(args).items():
+        base+=['--'+k.replace('_','-'),str(v).upper() if isinstance(v,bool) else str(v)]
+    for j in plan['jobs']:j['argv']=base+['--stage',j['key']]
+    launch(session,plan['jobs'],args.queue,args.wait,['merge'],Path(args.runtime)/'logs')
+
+
+def lift_resources(a):
+    files=[a.chain,a.fasta,a.fasta+'.fai']
+    if a.fasta.endswith(('.gz','.bgz','.bgzf')):files.append(a.fasta+'.gzi')
+    return [state(p) for p in files]
+
+
+def reusable_panel(a):
+    if a.replace or a.chromosomes!='auto':return False
+    d=Path(a.out38)
+    path=d/'ancient.prepare.json'
+    if not path.is_file() or (d/'ancient.prepare.inprogress').exists():return False
+    try:
+        m=json.loads(path.read_text())
+        key=m['identity']
+        if m['complete'] is not True or m['build']!='GRCh38' or key['schema']!=SCHEMA:return False
+        suffixes=('.pgen','.pvar','.psam')
+        if key['source']!=[state(a.input_prefix+s) for s in suffixes]:return False
+        if m['outputs']!=[state(d/('ancient'+s)) for s in suffixes]:return False
+        if min(row[1] for row in m['outputs'])<=0:return False
+        resources=lift_resources(a)
+        legacy='resources' not in m
+        if legacy:
+            if a.chain!=configured_path('DIR_FILES')+'/liftOver/hg19ToHg38.over.chain.gz':return False
+            if a.fasta!=configured_path('DIR_GEN')+'/1hgp/38/fasta/GRCH38.fasta.gz':return False
+            if max(s[2] for s in resources)>m['outputs'][1][2]:return False
+        elif m['resources']!=resources:return False
+        names=set()
+        for s in key['parts']:
+            p=Path(s[0])
+            if p.parent!=d/'pfile' or not re.fullmatch(r'chr(?:[1-9]|1[0-9]|2[0-2]|X|Y|M)\.pvar',p.name):return False
+            if p.stem in names or s!=state(p) or s[1]<=0:return False
+            names.add(p.stem)
+            for ext in ('.pgen','.psam'):
+                other=Path(a.out37)/'pfile'/(p.stem+ext)
+                if not p.with_suffix(ext).samefile(other) or other.stat().st_size<=0:return False
+        if not {'chr'+str(c) for c in range(1,23)}<=names:return False
+    except (OSError,KeyError,ValueError,TypeError,IndexError):
+        return False
+    if not a.plan_only:
+        save(Path(a.runtime)/'qc/reused.json',dict(receipt=state(path),legacy_reference=legacy,chromosomes=len(names)))
+    if not a.plan_only:print('[ancient-split] REUSE GRCh38',path,'(legacy receipt, references checked by path and date)' if legacy else '',flush=True)
+    return True
 
 
 def main():
@@ -271,46 +452,31 @@ def main():
     p.add_argument('--input-prefix',default=gen+'/ancient/37/ancient')
     p.add_argument('--out37',default=gen+'/ancient/37')
     p.add_argument('--out38',default=gen+'/ancient/38')
-    p.add_argument('--runtime',default=configured_path('ANALYSIS_ROOT')+'/allele3/ancient_split')
+    p.add_argument('--runtime',default=(os.environ.get('ALLELE_ANALYSIS_ROOT') or configured_path('ANALYSIS_ROOT')+'/allele3')+'/0.split_ancient')
     p.add_argument('--chain',default=configured_path('DIR_FILES')+'/liftOver/hg19ToHg38.over.chain.gz')
     p.add_argument('--fasta',default=gen+'/1hgp/38/fasta/GRCH38.fasta.gz')
     p.add_argument('--chromosomes',default='auto')
     p.add_argument('--scratch-root',default=None)
     for name,default in [('jobs',4),('threads',4),('memory-mb',8192),('job-memory-gb',64),('job-hours',120)]: p.add_argument('--'+name,type=int,default=default)
-    p.add_argument('--queue',default='33');p.add_argument('--submit',choices=['auto','local','hpc'],default=None)
+    p.add_argument('--queue',default=os.environ.get('ALLELE_JOB_QUEUE','38'));p.add_argument('--submit',choices=['auto','local','hpc'],default=None)
     p.add_argument('--wait',choices=['TRUE','FALSE'],default='FALSE')
     p.add_argument('--replace',choices=['TRUE','FALSE'],default='FALSE')
-    p.add_argument('--plan-only',action='store_true');p.add_argument('--worker',action='store_true')
+    p.add_argument('--plan-only',action='store_true');p.add_argument('--stage',help=argparse.SUPPRESS)
+    p.add_argument('--session',type=Path,help=argparse.SUPPRESS)
     args=p.parse_args()
     args.submit=resolve_mode(args.submit)
     args.scratch_root=args.scratch_root or str(Path(args.runtime)/'tmp')
     if min(args.jobs,args.threads,args.memory_mb,args.job_memory_gb,args.job_hours)<=0: p.error('Resources must be positive')
-    if args.jobs*(args.memory_mb+2048)>args.job_memory_gb*1024: p.error('Total memory must cover concurrent PLINK workers and overhead')
+    if (args.jobs if args.submit=='local' else 1)*(args.memory_mb+2048)>args.job_memory_gb*1024: p.error('Total memory must cover concurrent PLINK workers and overhead')
     for name in ('input_prefix','out37','out38','runtime','chain','fasta','scratch_root'):setattr(args,name,str(Path(getattr(args,name)).absolute()))
     if Path(args.out37)==Path(args.out38):p.error('GRCh37 and GRCh38 outputs must differ')
     args.replace=args.replace=='TRUE'
-    if args.worker: worker(args);return
-    entry=Path(__file__).resolve().parents[1]/'0.split_ancient.sh'
-    argv=['bash',str(entry),'--worker']
-    for k,v in vars(args).items():
-        if k in ('worker','plan_only','wait'):continue
-        argv.extend(['--'+k.replace('_','-'),str(v).upper() if isinstance(v,bool) else str(v)])
-    command=shlex.join(argv)
-    if args.plan_only: print(command);return
-    logs = new_run_dir(Path(args.runtime)/'jobs')
-    logdir=Path(args.runtime)/'logs';logdir.mkdir(parents=True,exist_ok=True)
-    script='#!/bin/bash\nset -euo pipefail\nexec '+command+'\n'
-    (logs/'worker.sh').write_text(script)
-    if args.submit == 'local':
-        result = execute_script(logs/'worker.sh', 'local', receipt=logs/'submission.json')
-        if result['exit_code']:
-            raise SystemExit(result['exit_code'])
+    if bool(args.stage)!=bool(args.session):p.error('Internal stage needs its session')
+    if args.stage:
+        if args.submit!='hpc' or args.plan_only:p.error('Internal stages are for submitted jobs only')
+        worker(args,args.stage)
         return
-    result=execute_script(logs/'worker.sh', 'hpc', receipt=logs/'submission.json', argv=['bsub','-q',args.queue,'-n',str(args.jobs*args.threads),'-R','span[hosts=1]','-J','allele3.ancient_split.'+uuid.uuid4().hex[:12],'-o',str(logdir/'%J.out'),'-e',str(logdir/'%J.err')])
-    if args.wait=='TRUE':
-        job_id=str(result['job_id'])
-        if wait_lsf([job_id])[job_id]!='DONE':
-            raise RuntimeError('Ancient split job failed: '+job_id)
+    dispatch(args)
 
 
 if __name__=='__main__':main()

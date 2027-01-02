@@ -16,7 +16,7 @@ sys.path.insert(0,str(ENTRY/"f"))
 
 
 def fake(root):
-    h=root/"2.herv_scan"/"qc/archive"
+    h=root/"2.herv_scan"
     h.mkdir(parents=True)
     (h/"reference_herv.bed").write_text("chr1\t9\t15\tERV1|L1\nchr1\t19\t25\tERV1|L2\n")
     with gzip.open(h/"locus_stability.tsv.gz","wt") as fp:
@@ -65,7 +65,7 @@ class TestThree(unittest.TestCase):
             fake(t)
             def run(script,action,*args):
                 env=dict(os.environ,ALLELE_PYTHON=sys.executable,ALLELE_ATLAS_DIR=str(t/"atlas"),
-                         ALLELE_ANALYSIS_ROOT=str(t),ANALYSIS_ROOT=str(t),ALLELE_ERV_JOINED=str(t/"absent"),
+                         ALLELE_ANNOTATION_ROOT=str(t),ALLELE_ANALYSIS_ROOT=str(t),ANALYSIS_ROOT=str(t),ALLELE_ERV_JOINED=str(t/"absent"),
                          ALLELE_ARCHAIC_CACHE=str(t/"absent"),ALLELE_IBDMIX_ROOT=str(t/"absent"),
                          ALLELE_REPEAT_MASK_BED=str(t/"absent"),ALLELE_LOW_MAPPABILITY_BED=str(t/"absent"))
                 subprocess.run(["bash", ENTRY/script,action,"--submit","local",*args],env=env,check=True)
@@ -87,7 +87,7 @@ class TestThree(unittest.TestCase):
                 pd.read_table(d/"H2_chromosomes.tsv").query("measure=='SPLICE_abs'").n==0).all()
             run("allele3.paper.sh","run","--results",d,"--out",t/"partial")
             run("0.replicate.sh","sds","--sds-file",t/"uk10k.tab.gz")
-            assert pd.read_table(t/"allele5/0.replicate/sds/Summary.tsv").top_region[0]=="LCT"
+            assert pd.read_table(t/"0.replicate/sds/Summary.tsv").top_region[0]=="LCT"
 
     def test_fixed_periods(self):
         from unittest.mock import patch

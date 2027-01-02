@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../0f" && pwd)/output_dirs.sh"
 script_output_directory_args "${BASH_SOURCE[0]}" "$@" || { return 2 2>/dev/null || exit 2; }
 set -- "${SCRIPT_OUTPUT_DIRECTORY_ARGS[@]}"
@@ -32,17 +33,17 @@ Options:
   --input-prefix PREFIX            Source ancient pfile prefix.
   --out37 DIR --out38 DIR          Output directories.
   --runtime DIR                    Job and log directory.
-  --scratch-root DIR               Temporary workspace [analysis/allele3/ancient_split/tmp].
+  --scratch-root DIR               Temporary workspace [analysis/allele3/0.split_ancient/tmp].
   --chain FILE --fasta FILE        LiftOver chain and reference FASTA.
   --chromosomes auto|CSV           Chromosomes to process [auto].
-  --jobs N --threads N             Concurrent chromosomes / PLINK threads [4 / 4].
+  --jobs N --threads N             Max concurrent chromosome jobs / cores per chromosome [4 / 4].
   --memory-mb N                    Memory per PLINK process [8192].
   --submit auto|local|hpc          Execution mode [auto].
-  --queue NAME                     LSF queue [33]. Slots requested = jobs × threads.
-  --job-memory-gb N                Total memory budget for concurrent PLINK workers [64].
+  --queue NAME                     LSF queue [38]. One LSF job per chromosome plus prepare and merge.
+  --job-memory-gb N                Memory budget per LSF job or total local budget [64].
   --replace TRUE|FALSE             Recompute or reuse completed outputs [FALSE].
   --wait TRUE|FALSE                Wait for successful LSF completion [FALSE].
-  --plan-only                      Write commands without running or submitting.
+  --plan-only                      Print planned jobs without submitting.
   -h, --help                       Show this help.
 
 Examples:

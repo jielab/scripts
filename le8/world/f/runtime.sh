@@ -6,7 +6,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" && ( ${1:-} == -h || ${1:-} == --help ) ]]; then
 Resolve HealthFlux paths, Python and runtime settings.
 
 Usage (from scripts/):
-  source flux/f/runtime.sh
+  source le8/world/f/runtime.sh
 
 Functions:
   flux_paths, flux_runtime
@@ -25,7 +25,7 @@ flux_paths() {
         previous=$arg
     done
     submit=$requested
-    source "$FLUX_ROOT/../0f/0os.sh" || return
+    source "$FLUX_ROOT/../../0f/0os.sh" || return
     export FLUX_MACHINE=$submit
     if [[ -z ${FLUX_ENV:-} ]]; then
         local candidate
@@ -41,6 +41,11 @@ flux_paths() {
 
 flux_runtime() {
     flux_paths "$@" || return
+    if [[ -n ${LE8_FLUX_PYTHON:-} ]]; then
+        export FLUX_PYTHON="$LE8_FLUX_PYTHON"
+        [[ -x "$FLUX_PYTHON" ]] || { echo "Set LE8_FLUX_PYTHON to an executable" >&2; return 2; }
+        return 0
+    fi
     if [[ -n ${FLUX_PYTHON:-} && $FLUX_PYTHON != "$FLUX_ENV/bin/python" ]]; then
         echo "ERROR: FLUX_PYTHON must be $FLUX_ENV/bin/python; unset the old override." >&2
         return 2

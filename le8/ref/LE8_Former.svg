@@ -1,0 +1,290 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1580" height="886" viewBox="0 0 1580 886" role="img" aria-labelledby="ttl ds">
+<title id="ttl">LE8-Former study design</title>
+<desc id="ds">Family cross-fitting learns candidate proxies without disease labels. Eight component tokens and genetic context are updated with dated imaging. Predictions for coronary disease, atrial fibrillation and stroke are tested before and after substitution.</desc>
+<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8Z" fill="#4e5f68"/></marker></defs>
+<rect x="0" y="0" width="1580" height="886" rx="0" fill="#ffffff" stroke="none" stroke-width="1"/>
+<text x="47" y="68" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="46" font-weight="700">LE8-Former</text>
+<text x="386" y="65" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="400">Can objective measurements improve cardiovascular risk prediction?</text>
+<path d="M47 98 L1530 98" fill="none" stroke="#19262c" stroke-width="2"/>
+<text x="47" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="27" font-weight="700">a</text>
+<text x="86" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700">Learn the eight profiles</text>
+<text x="658" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="27" font-weight="700">b</text>
+<text x="697" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700">Update the risk model</text>
+<text x="1203" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="27" font-weight="700">c</text>
+<text x="1242" y="146" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="25" font-weight="700">Evaluate risk</text>
+<text x="47" y="185" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Screen markers without disease labels</text>
+<text x="658" y="185" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Combine component, context and PGS tokens</text>
+<text x="1203" y="185" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Compare the same people</text>
+<path d="M630 125 L630 747" fill="none" stroke="#d8dcdf" stroke-width="1.2"/>
+<path d="M1173 125 L1173 747" fill="none" stroke="#d8dcdf" stroke-width="1.2"/>
+<text x="48" y="235" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">Measurements</text>
+<text x="327" y="235" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">LE8 component</text>
+<text x="220" y="235" fill="#14191d" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">YS</text>
+<text x="48" y="281" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">NMR panel</text>
+<path d="M178 275 L296 275" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="275" r="6.8" fill="#c54c42"/>
+<circle cx="201" cy="275" r="4.4" fill="#c6cdce"/>
+<circle cx="219" cy="275" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="275" r="6.8" fill="#c54c42"/>
+<circle cx="255" cy="275" r="6.8" fill="#c54c42"/>
+<circle cx="273" cy="275" r="4.4" fill="#c6cdce"/>
+<path d="M287 275 L309 275" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="281" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700">Diet</text>
+<rect x="568" y="262" width="29" height="26" rx="4" fill="#c54c42" stroke="none" stroke-width="1"/>
+<text x="582.5" y="280.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">1</text>
+<text x="48" y="333" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Blood or MRI</text>
+<path d="M178 327 L296 327" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="327" r="6.8" fill="#df862e"/>
+<circle cx="201" cy="327" r="4.4" fill="#c6cdce"/>
+<circle cx="219" cy="327" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="327" r="6.8" fill="#df862e"/>
+<circle cx="255" cy="327" r="6.8" fill="#df862e"/>
+<circle cx="273" cy="327" r="4.4" fill="#c6cdce"/>
+<path d="M287 327 L309 327" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="333" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700">Physical activity</text>
+<rect x="568" y="314" width="29" height="26" rx="4" fill="#df862e" stroke="none" stroke-width="1"/>
+<text x="582.5" y="332.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">2</text>
+<text x="48" y="385" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Blood + NMR</text>
+<path d="M178 379 L296 379" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="379" r="6.8" fill="#438e53"/>
+<circle cx="201" cy="379" r="4.4" fill="#c6cdce"/>
+<circle cx="219" cy="379" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="379" r="6.8" fill="#438e53"/>
+<circle cx="255" cy="379" r="6.8" fill="#438e53"/>
+<circle cx="273" cy="379" r="4.4" fill="#c6cdce"/>
+<path d="M287 379 L309 379" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="385" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700">Nicotine exposure</text>
+<rect x="568" y="366" width="29" height="26" rx="4" fill="#438e53" stroke="none" stroke-width="1"/>
+<text x="582.5" y="384.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">3</text>
+<text x="48" y="437" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Blood + NMR</text>
+<path d="M178 431 L296 431" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="431" r="6.8" fill="#178db7"/>
+<circle cx="201" cy="431" r="4.4" fill="#c6cdce"/>
+<circle cx="219" cy="431" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="431" r="6.8" fill="#178db7"/>
+<circle cx="255" cy="431" r="6.8" fill="#178db7"/>
+<circle cx="273" cy="431" r="4.4" fill="#c6cdce"/>
+<path d="M287 431 L309 431" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="437" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700">Sleep</text>
+<rect x="568" y="418" width="29" height="26" rx="4" fill="#178db7" stroke="none" stroke-width="1"/>
+<text x="582.5" y="436.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">4</text>
+<path d="M47 456 L600 456" fill="none" stroke="#b3bcc0" stroke-width="1"/>
+<text x="48" y="489" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Measured</text>
+<path d="M178 483 L296 483" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="483" r="4.4" fill="#c6cdce"/>
+<circle cx="201" cy="483" r="6.8" fill="#178a8b"/>
+<circle cx="219" cy="483" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="483" r="6.8" fill="#178a8b"/>
+<circle cx="255" cy="483" r="4.4" fill="#c6cdce"/>
+<circle cx="273" cy="483" r="4.4" fill="#c6cdce"/>
+<path d="M287 483 L309 483" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="489" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Body mass index</text>
+<rect x="568" y="470" width="29" height="26" rx="4" fill="#178a8b" stroke="none" stroke-width="1"/>
+<text x="582.5" y="488.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">5</text>
+<text x="48" y="541" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Measured</text>
+<path d="M178 535 L296 535" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="535" r="4.4" fill="#c6cdce"/>
+<circle cx="201" cy="535" r="6.8" fill="#3d63a7"/>
+<circle cx="219" cy="535" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="535" r="6.8" fill="#3d63a7"/>
+<circle cx="255" cy="535" r="4.4" fill="#c6cdce"/>
+<circle cx="273" cy="535" r="4.4" fill="#c6cdce"/>
+<path d="M287 535 L309 535" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="541" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Non-HDL cholesterol</text>
+<rect x="568" y="522" width="29" height="26" rx="4" fill="#3d63a7" stroke="none" stroke-width="1"/>
+<text x="582.5" y="540.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">6</text>
+<text x="48" y="593" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Measured</text>
+<path d="M178 587 L296 587" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="587" r="4.4" fill="#c6cdce"/>
+<circle cx="201" cy="587" r="6.8" fill="#9b51a8"/>
+<circle cx="219" cy="587" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="587" r="6.8" fill="#9b51a8"/>
+<circle cx="255" cy="587" r="4.4" fill="#c6cdce"/>
+<circle cx="273" cy="587" r="4.4" fill="#c6cdce"/>
+<path d="M287 587 L309 587" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="593" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">HbA1c</text>
+<rect x="568" y="574" width="29" height="26" rx="4" fill="#9b51a8" stroke="none" stroke-width="1"/>
+<text x="582.5" y="592.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">7</text>
+<text x="48" y="645" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Cuff or MRI</text>
+<path d="M178 639 L296 639" fill="none" stroke="#cbd5d7" stroke-width="1"/>
+<circle cx="183" cy="639" r="4.4" fill="#c6cdce"/>
+<circle cx="201" cy="639" r="6.8" fill="#6740a0"/>
+<circle cx="219" cy="639" r="4.4" fill="#c6cdce"/>
+<circle cx="237" cy="639" r="6.8" fill="#6740a0"/>
+<circle cx="255" cy="639" r="4.4" fill="#c6cdce"/>
+<circle cx="273" cy="639" r="4.4" fill="#c6cdce"/>
+<path d="M287 639 L309 639" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="327" y="645" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Blood pressure</text>
+<rect x="568" y="626" width="29" height="26" rx="4" fill="#6740a0" stroke="none" stroke-width="1"/>
+<text x="582.5" y="644.5" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700">8</text>
+<text x="48" y="702" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">YS retains markers selected by ≥1 component.</text>
+<text x="48" y="736" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Unselected markers form a separate control pool.</text>
+<text x="665" y="238" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">Baseline</text>
+<text x="854" y="238" fill="#14191d" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">Attention</text>
+<text x="1069" y="238" fill="#14191d" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700">Update</text>
+<path d="M702 275 C771.0 275 771.0 275 840 275" style="fill:none;stroke:#c54c42;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 275 C959.5 275 959.5 275 1050 275" style="fill:none;stroke:#c54c42;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 275 C771.0 275 771.0 318 840 318" style="fill:none;stroke:#c54c42;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 275 C959.5 275 959.5 404 1050 404" style="fill:none;stroke:#c54c42;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 275 C959.5 275 959.5 447 1050 447" style="fill:none;stroke:#c54c42;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 275 C771.0 275 771.0 533 840 533" style="fill:none;stroke:#c54c42;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 318 C771.0 318 771.0 275 840 275" style="fill:none;stroke:#df862e;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 318 C771.0 318 771.0 318 840 318" style="fill:none;stroke:#df862e;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 318 C959.5 318 959.5 318 1050 318" style="fill:none;stroke:#df862e;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 318 C771.0 318 771.0 361 840 361" style="fill:none;stroke:#df862e;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 318 C771.0 318 771.0 404 840 404" style="fill:none;stroke:#df862e;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 318 C959.5 318 959.5 404 1050 404" style="fill:none;stroke:#df862e;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 318 C959.5 318 959.5 490 1050 490" style="fill:none;stroke:#df862e;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 318 C771.0 318 771.0 576 840 576" style="fill:none;stroke:#df862e;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 361 C771.0 361 771.0 318 840 318" style="fill:none;stroke:#438e53;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 361 C959.5 361 959.5 318 1050 318" style="fill:none;stroke:#438e53;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 361 C771.0 361 771.0 361 840 361" style="fill:none;stroke:#438e53;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 361 C959.5 361 959.5 361 1050 361" style="fill:none;stroke:#438e53;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 361 C771.0 361 771.0 404 840 404" style="fill:none;stroke:#438e53;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 361 C959.5 361 959.5 404 1050 404" style="fill:none;stroke:#438e53;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 361 C959.5 361 959.5 490 1050 490" style="fill:none;stroke:#438e53;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 361 C959.5 361 959.5 533 1050 533" style="fill:none;stroke:#438e53;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 404 C959.5 404 959.5 318 1050 318" style="fill:none;stroke:#178db7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 404 C771.0 404 771.0 361 840 361" style="fill:none;stroke:#178db7;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 404 C771.0 404 771.0 404 840 404" style="fill:none;stroke:#178db7;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 404 C959.5 404 959.5 404 1050 404" style="fill:none;stroke:#178db7;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 404 C771.0 404 771.0 447 840 447" style="fill:none;stroke:#178db7;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 404 C959.5 404 959.5 490 1050 490" style="fill:none;stroke:#178db7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 404 C959.5 404 959.5 533 1050 533" style="fill:none;stroke:#178db7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 447 C771.0 447 771.0 361 840 361" style="fill:none;stroke:#178a8b;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 447 C771.0 447 771.0 404 840 404" style="fill:none;stroke:#178a8b;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 447 C959.5 447 959.5 404 1050 404" style="fill:none;stroke:#178a8b;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 447 C771.0 447 771.0 447 840 447" style="fill:none;stroke:#178a8b;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 447 C959.5 447 959.5 447 1050 447" style="fill:none;stroke:#178a8b;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 447 C771.0 447 771.0 490 840 490" style="fill:none;stroke:#178a8b;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 490 C959.5 490 959.5 275 1050 275" style="fill:none;stroke:#3d63a7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 490 C959.5 490 959.5 318 1050 318" style="fill:none;stroke:#3d63a7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 490 C959.5 490 959.5 404 1050 404" style="fill:none;stroke:#3d63a7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 490 C771.0 490 771.0 447 840 447" style="fill:none;stroke:#3d63a7;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 490 C771.0 490 771.0 490 840 490" style="fill:none;stroke:#3d63a7;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 490 C959.5 490 959.5 490 1050 490" style="fill:none;stroke:#3d63a7;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 490 C771.0 490 771.0 533 840 533" style="fill:none;stroke:#3d63a7;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 490 C771.0 490 771.0 576 840 576" style="fill:none;stroke:#3d63a7;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 490 C959.5 490 959.5 576 1050 576" style="fill:none;stroke:#3d63a7;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M869 533 C959.5 533 959.5 275 1050 275" style="fill:none;stroke:#9b51a8;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 533 C771.0 533 771.0 404 840 404" style="fill:none;stroke:#9b51a8;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 533 C771.0 533 771.0 490 840 490" style="fill:none;stroke:#9b51a8;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 533 C771.0 533 771.0 533 840 533" style="fill:none;stroke:#9b51a8;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 533 C959.5 533 959.5 533 1050 533" style="fill:none;stroke:#9b51a8;stroke-width:1.8;stroke-opacity:0.54"/>
+<path d="M702 533 C771.0 533 771.0 576 840 576" style="fill:none;stroke:#9b51a8;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 576 C771.0 576 771.0 404 840 404" style="fill:none;stroke:#6740a0;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M869 576 C959.5 576 959.5 404 1050 404" style="fill:none;stroke:#6740a0;stroke-width:1.5;stroke-opacity:0.27"/>
+<path d="M702 576 C771.0 576 771.0 533 840 533" style="fill:none;stroke:#6740a0;stroke-width:1.4;stroke-opacity:0.24"/>
+<path d="M702 576 C771.0 576 771.0 576 840 576" style="fill:none;stroke:#6740a0;stroke-width:1.8;stroke-opacity:0.62"/>
+<path d="M869 576 C959.5 576 959.5 576 1050 576" style="fill:none;stroke:#6740a0;stroke-width:1.8;stroke-opacity:0.54"/>
+<rect x="674" y="262" width="30" height="26" rx="4" fill="#c54c42" stroke="none" stroke-width="1"/>
+<text x="689" y="280" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">1</text>
+<circle cx="854" cy="275" r="13" fill="#c54c42"/>
+<circle cx="1067" cy="275" r="13" fill="#c54c42"/>
+<path d="M1082 275 C1109.5 275 1109.5 316 1137 316" style="fill:none;stroke:#c54c42;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="305" width="30" height="26" rx="4" fill="#df862e" stroke="none" stroke-width="1"/>
+<text x="689" y="323" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">2</text>
+<circle cx="854" cy="318" r="13" fill="#df862e"/>
+<circle cx="1067" cy="318" r="13" fill="#df862e"/>
+<path d="M1082 318 C1109.5 318 1109.5 316 1137 316" style="fill:none;stroke:#df862e;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="348" width="30" height="26" rx="4" fill="#438e53" stroke="none" stroke-width="1"/>
+<text x="689" y="366" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">3</text>
+<circle cx="854" cy="361" r="13" fill="#438e53"/>
+<circle cx="1067" cy="361" r="13" fill="#438e53"/>
+<path d="M1082 361 C1109.5 361 1109.5 316 1137 316" style="fill:none;stroke:#438e53;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="391" width="30" height="26" rx="4" fill="#178db7" stroke="none" stroke-width="1"/>
+<text x="689" y="409" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">4</text>
+<circle cx="854" cy="404" r="13" fill="#178db7"/>
+<circle cx="1067" cy="404" r="13" fill="#178db7"/>
+<path d="M1082 404 C1109.5 404 1109.5 316 1137 316" style="fill:none;stroke:#178db7;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="434" width="30" height="26" rx="4" fill="#178a8b" stroke="none" stroke-width="1"/>
+<text x="689" y="452" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">5</text>
+<circle cx="854" cy="447" r="13" fill="#178a8b"/>
+<circle cx="1067" cy="447" r="13" fill="#178a8b"/>
+<path d="M1082 447 C1109.5 447 1109.5 316 1137 316" style="fill:none;stroke:#178a8b;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="477" width="30" height="26" rx="4" fill="#3d63a7" stroke="none" stroke-width="1"/>
+<text x="689" y="495" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">6</text>
+<circle cx="854" cy="490" r="13" fill="#3d63a7"/>
+<circle cx="1067" cy="490" r="13" fill="#3d63a7"/>
+<path d="M1082 490 C1109.5 490 1109.5 316 1137 316" style="fill:none;stroke:#3d63a7;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="520" width="30" height="26" rx="4" fill="#9b51a8" stroke="none" stroke-width="1"/>
+<text x="689" y="538" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">7</text>
+<circle cx="854" cy="533" r="13" fill="#9b51a8"/>
+<circle cx="1067" cy="533" r="13" fill="#9b51a8"/>
+<path d="M1082 533 C1109.5 533 1109.5 316 1137 316" style="fill:none;stroke:#9b51a8;stroke-width:1.6;stroke-opacity:0.55"/>
+<rect x="674" y="563" width="30" height="26" rx="4" fill="#6740a0" stroke="none" stroke-width="1"/>
+<text x="689" y="581" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700">8</text>
+<circle cx="854" cy="576" r="13" fill="#6740a0"/>
+<circle cx="1067" cy="576" r="13" fill="#6740a0"/>
+<path d="M1082 576 C1109.5 576 1109.5 316 1137 316" style="fill:none;stroke:#6740a0;stroke-width:1.6;stroke-opacity:0.55"/>
+<circle cx="1137" cy="316" r="8" fill="#26353b"/>
+<path d="M1146 316 L1191 316" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="665" y="620" width="477" height="63" rx="6" fill="#e5f2f1" stroke="none" stroke-width="1"/>
+<text x="903" y="646" fill="#14191d" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">New evidence at the scan visit</text>
+<text x="903" y="670" fill="#14191d" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="400">MRI traits  ·  elapsed time  ·  prior diagnoses</text>
+<path d="M1067 619 L1067 596" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="666" y="718" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Baseline and scan models use separate clocks.</text>
+<text x="1203" y="242" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">Incident outcomes</text>
+<circle cx="1212" cy="275" r="6" fill="#b54848"/>
+<text x="1230" y="280" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Coronary artery disease</text>
+<circle cx="1212" cy="316" r="6" fill="#128a83"/>
+<text x="1230" y="321" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Atrial fibrillation</text>
+<circle cx="1212" cy="357" r="6" fill="#435fa3"/>
+<text x="1230" y="362" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="400">Ischaemic stroke</text>
+<text x="1203" y="429" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">Baseline extreme values</text>
+<text x="1203" y="458" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">BMI, LDL or combined BP</text>
+<circle cx="1209.0" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1217.3" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1225.6" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1233.9" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1242.2" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1250.5" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1258.8" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1267.1" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1275.4" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1283.7" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1292.0" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1300.3" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1308.6" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1316.9" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1325.2" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1333.5" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1341.8" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1350.1" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1358.4" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1366.7" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1375.0" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1383.3" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1391.6" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1399.9" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1408.2" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1416.5" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1424.8" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1433.1" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1441.4" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1449.7" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1458.0" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1466.3" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1474.6" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1482.9" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1491.2" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1499.5" cy="488" r="3.5" fill="#9bc3bf"/>
+<circle cx="1507.8" cy="488" r="3.5" fill="#c44a43"/>
+<circle cx="1516.1" cy="488" r="3.5" fill="#c44a43"/>
+<text x="1203" y="523" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="400">P95 tail and non-extreme group</text>
+<path d="M1203 550 L1528 550" fill="none" stroke="#c4ced1" stroke-width="1.3"/>
+<text x="1203" y="591" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">Validation</text>
+<text x="1203" y="627" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">10-fold family validation</text>
+<text x="1203" y="661" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">AUROC and calibration</text>
+<text x="1203" y="695" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Matched pairs and alert yield</text>
+<text x="1203" y="729" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Component removal tests</text>
+<rect x="47" y="776" width="1483" height="77" rx="0" fill="#f2f4f5" stroke="none" stroke-width="1"/>
+<text x="70" y="808" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">Recruitment</text>
+<text x="70" y="835" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">10-year risk</text>
+<path d="M239 816 L338 816" fill="none" stroke="#4e5f68" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="366" y="808" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">First eligible MRI visit</text>
+<text x="366" y="835" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">5-year risk among people still free of the disease</text>
+<path d="M865 791 L865 838" fill="none" stroke="#b6c4c8" stroke-width="1"/>
+<text x="891" y="808" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">Study design</text>
+<text x="891" y="835" fill="#14191d" text-anchor="start" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="400">Candidate substitutions and connections are hypotheses.</text>
+</svg>

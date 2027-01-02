@@ -156,11 +156,11 @@ def discover(args):
 
     notes.append('Source roots, in priority order: ' + ', '.join(map(str, roots)) +
                  '. Each cohort/reference uses a single source product; see the module inventory.')
-    scans = args.scan_root or envdir('ALLELE_SUMMARY_STORE', analysis / '3.allele3_scan')
-    avi = args.avi_root or envdir('ALLELE_AVI_STORE', analysis / '4.avi_scan')
+    scans = args.scan_root or __import__('product_paths').defaults()['summary']
+    avi = args.avi_root or __import__('product_paths').defaults()['avi']
     gen = envdir('DIR_GEN', analysis.parent / 'gen')
     pca = args.pca_root or envdir('PCA3D_OUT', gen / 'ancient/38/pca3d')
-    herv = args.herv_root or envdir('ALLELE_HERV_SCAN_STORE', analysis / '2.herv_scan')
+    herv = args.herv_root or __import__('product_paths').defaults()['herv']
     herv_scan = herv
     used={}
     inventory=main/'study_inputs.tsv'
@@ -236,7 +236,7 @@ def path_arg(value):
 def options(argv):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--analysis-root', type=path_arg, default=envdir('ALLELE_ANALYSIS_ROOT', Path(os.environ.get('ANALYSIS_ROOT','.'))/'allele3'),
-                   help='Project analysis directory containing main/ and 3.allele3_scan/')
+                   help='Project analysis directory containing main/ and paper/')
     p.add_argument('--result-root', type=path_arg, help='Exact directory containing the AVI, HERV, archaic and hotspot modules.')
     p.add_argument('--cross-cohort-root',type=path_arg,help='Directory containing the completed step 5 population folders [main/cross_cohort].')
     p.add_argument('--out', type=path_arg, help='Paper directory [paper/ inside the project]')

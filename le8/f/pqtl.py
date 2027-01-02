@@ -9,7 +9,7 @@ HERE=Path(__file__).resolve().parent
 CONT=['edu','height']
 
 def options():
-    p=argparse.ArgumentParser(prog="0.pgs.sh",allow_abbrev=False)
+    p=argparse.ArgumentParser(prog="1.pgs.sh",allow_abbrev=False)
     p.add_argument('cmd',choices=['run','r2','check','plot'])
     p.add_argument('--traits','--Y',type=csv,default=DEFAULT_TRAITS)
     gw=gwas_root(DATA)
@@ -50,7 +50,7 @@ def options():
     if min(o.B,o.cores,o.batch,o.min_measured)<1 or not 0<o.min_match<=1:p.error('Invalid numerical setting')
     for k,v in vars(o).items():
         if isinstance(v,Path):setattr(o,k,v.expanduser().resolve())
-    o.out=o.analysis_root/'0.pgs'
+    o.out=o.analysis_root/'1.pgs'
     o.hpc=(os.environ.get('submit')=='hpc' if o.submit=='auto' else o.submit=='hpc')
     if o.plan_only:
         print(json.dumps(vars(o),default=str,indent=2));sys.exit()
@@ -58,7 +58,7 @@ def options():
         logs=o.out;logs.mkdir(exist_ok=True,parents=True)
         subprocess.run(['bsub','-q',o.queue,'-n',str(o.cores),'-R','span[hosts=1]','-J','le8.pQTL.'+o.cmd,
             '-o',str(logs/'pQTL.%J.out'),'-e',str(logs/'pQTL.%J.err'),
-            shlex.join(['bash',str(HERE.parent/'0.pgs.sh'),*sys.argv[1:],'--_worker'])],check=True)
+            shlex.join(['bash',str(HERE.parent/'1.pgs.sh'),*sys.argv[1:],'--_worker'])],check=True)
         sys.exit()
     return o
 
@@ -523,7 +523,7 @@ def execute(o):
     load_modules()
     if o.cmd=='check':return check(o)
     o.out.mkdir(parents=True,exist_ok=True)
-    with publication_lock(o.analysis_root,'le8','0.pgs'):
+    with publication_lock(o.analysis_root,'le8','1.pgs'):
         with tempfile.TemporaryDirectory(dir=o.out,prefix='.work-') as t:
             tmp=Path(t);out=tmp/'release';out.mkdir()
             if o.cmd=='plot':

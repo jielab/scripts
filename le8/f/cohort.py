@@ -232,6 +232,7 @@ def prepare(opt, y, output, tmp):
             else:
                 raise ValueError("Missing TSV target "+name)
         cutoff = opt.cutoff or "2023-04-01"
+    opt.study_end=cutoff
     if d.eid.duplicated().any() or d.eid.isna().any() or d.eid.str.strip().isin(["","."]).any():
         raise ValueError("Missing/duplicate eid")
     opt.endpoint = write_traits(opt.analysis_root, codes)[y]

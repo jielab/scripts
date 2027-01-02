@@ -94,7 +94,7 @@ def inputs(out, chroms=AUTOSOMES):
     aux=[Path(configured_path('DIR_FILES','liftOver',f)) for f in ('hg19ToHg38.over.chain.gz','hg38ToHg19.over.chain.gz')]
     fasta37=gen/'1hgp/37/fasta/GRCH37.fasta.gz'
     add('ancient_liftover',fasta37,[*aux,fasta37,Path(str(fasta37)+'.fai'),Path(str(fasta37)+'.gzi')])
-    reference=pathenv('ALLELE_HERV_REFERENCE_BED',pathenv('ALLELE_HERV_SCAN_STORE',out/'2.herv_scan')/'reference_herv.bed')
+    reference=pathenv('ALLELE_HERV_REFERENCE_BED',__import__('product_paths').defaults()['herv']/'reference_herv.bed')
     joined=pathenv('ALLELE_ERV_JOINED',configured_path('DIR_ANNOT','repeats/hg38/rmskJoinedCurrent.txt.gz'))
     herv=reference if reference.is_file() or not joined.is_file() else joined
     add('herv',herv,[herv]);records['herv']['option']='--herv-bed' if herv==reference else '--erv-joined'
@@ -386,7 +386,7 @@ def finish_plan(plan, requested, python, products, resource, *, inventory=True):
                 outputs=[modern/n for n in ('ModernRun.json','Modern.tsv','ModernBlocks.tsv')])
         for job in plan['jobs'][-2:]:
             job['env']['ALLELE_ANALYSIS_ROOT']=str(root)
-            job['env']['ALLELE_SUMMARY_STORE']=os.getenv('ALLELE_SUMMARY_STORE') or str(root/'3.allele3_scan')
+            job['env']['ALLELE_SUMMARY_STORE']=str(__import__('product_paths').defaults()['summary'])
         plan['provenance']['rank_stages']=['audit','rank','reich','architecture']
     plan['provenance']['module_order'] = list(requested) + (['rank','modern'] if inventory else [])
 

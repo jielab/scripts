@@ -224,6 +224,10 @@ def job_support(out, kind):
 
 
 def short_label(label):
+    # Apply to explicit job names and generated ones alike.
+    label='.'.join(w for w in label.split('.') if w and not re.fullmatch(r'run(?:[_-].*|[0-9]+)?',w,re.I))
+    if not label:label='allele3'
+    label=re.sub(r'^allele3\.herv_scan\.herv_sample_([0-9]+)$',r'allele3.herv_scan.\1',label)
     modules = {"archaic_tract_enrichment": "archaic_enrich", "herv_enrichment": "herv_enrich",
                "avi_window_enrichment": "avi_enrich", "herv_region_enrichment": "herv_region_enrich",
                "alt_impact_similarity": "alt_similarity"}
@@ -240,7 +244,7 @@ def scheduler_label(plan, job, out):
     if explicit is not None:
         if not re.fullmatch(r'[A-Za-z0-9_.-]+', explicit):
             raise ValueError('Invalid scheduler job name')
-        return short_label(explicit)
+        return short_label(explicit)[:120]
     base = provenance.get('scheduler_job_name','allele3')
     words = [w for w in re.split(r'[.]+', base) if w and w != 'run']
     subject = re.sub(r'^allele3[._]', '', stem).replace('_run_', '_').removesuffix('_run')

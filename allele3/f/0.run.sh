@@ -41,6 +41,8 @@ fail() { printf '%s: %s\n' "${WORKFLOW_NAME:-allele3}" "$*" >&2; exit 2; }
 # Scheduler/path bootstrap. No genomic file is opened on a submission host.
 
 allele_split_runtime() {
+    export WORKFLOW_NEEDS_R=0
+    unset WORKFLOW_JOB_NAME
     source "$ROOT/../0f/workflow_env.sh"
     workflow_select_submit "$@" || return
     source "${ALLELE_OS_CONFIG:-$ROOT/../0f/0os.sh}" || return
@@ -54,6 +56,8 @@ allele_split_runtime() {
 }
 
 allele_execution_init() {
+    export WORKFLOW_NEEDS_R=0
+    unset WORKFLOW_JOB_NAME
     local os_config=${ALLELE_OS_CONFIG:-$ROOT/../0f/0os.sh} arg
     local help=0
     for arg in "$@"; do
@@ -94,7 +98,7 @@ allele_execution_init() {
                     --dir-out-allele3_scan) export ALLELE_SUMMARY_STORE=$product_dir ;;
                     --dir-out-gnomad_detailed) export ALLELE_SCAN_STORE=$product_dir ;;
                     --dir-out-avi_scan) export ALLELE_AVI_STORE=$product_dir ;;
-                    --dir-out-herv_scan) export ALLELE_HERV_ARCHIVE=$product_dir ;;
+                    --dir-out-herv_scan) export ALLELE_HERV_ARCHIVE=$product_dir ALLELE_HERV_SCAN_STORE=$product_dir ;;
                 esac
                 shift 2 ;;
             --cores)

@@ -5,21 +5,23 @@ usage() {
 HealthFlux v3 | UK Biobank independent reproduction
 
 Usage:
-  ./flux.sh run|MODULE [options]
+  ./2.flux.sh run|paper|MODULE [options]
 
 Modules:
   run         Fit the full model, run held-out evaluation, baselines, blackout,
               annual rollout and both architecture ablations (8 jobs on HPC).
   prepare | train | readout | evaluate | baseline | dynamics | blackout | rollout
   ablate      Run just the two ablations using an existing trained main model.
+  paper       Summarise completed analysis and figures.
+  install     Check or install dependencies in the existing ai environment.
   demo        End-to-end synthetic smoke test, including both forward experiments.
 
 Options:
   --dir-ygb DIR          Input root [0f/0os.sh: DIR_YGB]
-  --dir-out DIR          Project output [ANALYSIS_ROOT/flux]; demo uses flux/demo.
+  --dir-out DIR          Project output [ANALYSIS_ROOT/le8/2.flux]; demo uses le8/2.flux/demo.
   --config FILE          YAML overrides. Default: micro-batch 128 x 24 accumulation, 4 loading workers, global batch 3072.
-                         config/v100-throughput.yml: fresh 128 x 24 single-GPU trial, 2 loading workers.
-                         config/prepare-memory.yml: in-memory prepare on v3-6t (256 GB, 8 cores).
+                         world/config/v100-throughput.yml: fresh 128 x 24 single-GPU trial, 2 loading workers.
+                         world/config/prepare-memory.yml: in-memory prepare on v3-6t (256 GB, 8 cores).
   --endpoint-file FILE   Prespecified one-column ICD-10 three-character codes and DEATH.
                          With no file, use the local training vocabulary.
   --machine auto|local|hpc  Execution environment [auto].
@@ -39,22 +41,23 @@ Outputs:
 
 Examples:
 Full YGB analysis (default)
-  ./flux.sh run
+  ./2.flux.sh run
   Start with a new output directory. On HPC, train releases readout, dynamics and ablate.
   After readout, evaluate-baseline (CPU), blackout and rollout can run independently.
 After all analysis jobs have finished successfully, generate the reports separately
-  ./flux.paper.sh run
+  ./2.flux.sh paper
 Preview the analysis jobs
-  ./flux.sh run --plan-only
+  ./2.flux.sh run --plan-only
 Small synthetic example
-  ./flux.sh demo --device cpu --cores 2
+  ./2.flux.sh demo --device cpu --cores 2
 HELP
 }
 case "${1:-}" in ""|help|-h|--help) usage; exit 0;; esac
 for arg in "$@"; do case "$arg" in -h|--help) usage; exit 0;; esac; done
-case "$1" in report|paper) echo 'Run ./flux.paper.sh run to generate summaries and figures.' >&2; exit 2;; esac
-FLUX_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+FLUX_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/world" && pwd -P)
 export FLUX_ROOT PYTHONDONTWRITEBYTECODE=1
+if [[ "$1" == install ]]; then shift; exec bash "$FLUX_ROOT/install.sh" "$@"; fi
+if [[ "$1" == report ]]; then shift; set -- paper "$@"; fi
 source "$FLUX_ROOT/f/runtime.sh"
 flux_runtime "$@"
 exec "$FLUX_PYTHON" "$FLUX_ROOT/f/flux.py" "$@"

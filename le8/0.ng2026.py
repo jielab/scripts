@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline preparation for 0.pgs.sh. See 0.ng2026.url for aria2c input and access links."""
+"""Offline preparation for 1.pgs.sh. See 0.ng2026.url for aria2c input and access links."""
 import argparse
 import csv
 import hashlib

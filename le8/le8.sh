@@ -4,7 +4,7 @@ umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
 cat <<'HELP'
-LE8 | Four models, tails and objective proxies | YGB GRCh38
+LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
   ./le8.sh run [options]           One local or LSF task per trait
   ./le8.sh paper [--traits CSV]    Pool matching completed analyses via LSF on HPC
   ./le8.paper.sh run [options]     Same as paper
@@ -20,7 +20,7 @@ LE8 | Four models, tails and objective proxies | YGB GRCh38
                                    compact = original YS, NG reference and 3 named candidates
   --flux auto|off|required         auto looks for prior event histories for CAD, AF and stroke
                                    required insists on dated events for each requested disease
-  --flux-root DIR                   analysis/flux or its main/data directory
+  --flux-root DIR                   analysis/le8/2.flux or its main/data directory
   --cojo-root DIR                  Protein PGS root [DIR_GWAS/prot/common]
   --protein-scores FILE            External pPGS wide TSV[.gz] with eid + protein columns
   --pathways GMT[.gz]              Offline human Reactome GMT included
@@ -57,8 +57,16 @@ LE8 | Four models, tails and objective proxies | YGB GRCh38
   --queue NAME --cores N           LSF queue [38] and CPU budget [24]
   Tail audit is automatic for incident endpoints, all 8 scores and fit-only tails.
   Three CVD outcomes lead. Other traits are checks only.
-  Reports: paper/CVD.xlsx, CVD.csv, Validation.xlsx, Standard.xlsx, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
+  Reports: paper/Former.xlsx, CVD.xlsx, CVD.csv, Validation.xlsx, Standard.xlsx, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
   Matched peers are unrelated clinical matches, not biological twins.
+  --former all|clinical|objective|off  CVD ten-fold neural analyses [all], independent of --cv-folds
+  --imaging auto|required|off          Use dated IDPs from 2.flux [auto], audit when absent
+  --image-years N                      Follow-up after first suitable MRI [5]
+  --idp-map FILE                       Optional reviewed TSV field,label (replaces built-in list)
+  --epochs N --patience N              Maximum epochs [12], early stopping [3]
+  --former-batch N                     PyTorch batch size [1024]
+  --former-device auto|cpu|cuda        Default auto, GPU only when available in allocation
+  LE8_TORCH_PYTHON                     Optional explicit Python for PyTorch only
   --tables-only                    Paper mode only. Skip paper/ figures and XLSX
   --plan-only                      Print requested jobs without reading inputs
   --check-only                     Build cohorts and audits only into checks/Y

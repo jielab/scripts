@@ -500,6 +500,75 @@ def checked_chrom(out, kind, chrom, token):
     return e if (crc, size) == (e['uncompressed_crc32'], e['uncompressed_bytes'] % 2**32) else None
 
 
+# Original release with the identical merger, prior to the LSF naming change.
+PRIOR_DRIVER = '0e8aefde833bd56a2459e75f0d7d4157658f189cb2accb563eec8f37557b5864'
+
+
+def conversion_recipe(a,source_ids):
+    return dict(schema=SCHEMA, version=VERSION, source_identity=source_ids,
+                native_source_sha256=hashlib.sha256(NATIVE_SOURCE.read_bytes()).hexdigest(),
+                compression_level=a.compression_level,
+                orchestrator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                reference='GRCh38', join='outer CHROM,POS,REF,ALT; one record per POS/REF',
+                explicit_native_binary=identity(a.native_binary) if a.native_binary else None)
+
+
+def compatible_recipe(saved,recipe):
+    old=saved['recipe']
+    if old.get('orchestrator_sha256')==PRIOR_DRIVER:
+        recipe=dict(recipe,orchestrator_sha256=PRIOR_DRIVER)
+    if old!=recipe or digest(old)!=saved['token']:
+        raise ValueError('Conversion inputs, recipe or token changed. Use a distinct output directory.')
+    return old
+
+
+def reusable_catalogue(a):
+    if a.phase!='all' or a.worker:return False
+    out=Path(a.out_dir)
+    state=out/'.split2vcf'
+    summary=out/'split2vcf.summary.json'
+    if not summary.is_file() or not (state/'manifest.json').is_file():return False
+    with locked(out/'.split2vcf.lock',wait=True):
+        m=read_json(summary)
+        saved=read_json(state/'manifest.json')
+        sources=m['source_identity']
+        missing=[]
+        for kind in FILES:
+            path=Path(getattr(a,kind))
+            if str(path)!=sources[kind]['path']:return False
+            if not path.exists():missing.append(kind)
+            elif identity(path)!=sources[kind]:return False
+        compatible_recipe(saved,conversion_recipe(a,sources))
+        if m.get('schema')!=SCHEMA or m.get('status')!='complete' or m.get('token')!=saved['token']:return False
+        requested=chrom_list(a.chromosomes)
+        prev=m['chromosomes']
+        if len(set(prev))!=len(prev) or not set(prev)<=set(CHROMS):return False
+        if requested is None:
+            if not set(CHROMS[:22])<=set(prev):return False
+            # If an X panel was not recorded, verify which contigs were actually supplied.
+            if 'chrX' not in prev:
+                if missing:return False
+                import pysam
+                for kind in FILES:
+                    with pysam.TabixFile(getattr(a,kind)) as fh:
+                        if 'chrX' in fh.contigs:return False
+            requested=prev
+        if not set(requested)<=set(prev):return False
+        products=[out/(c+s) for c in prev for s in ('.vcf.bgz','.vcf.bgz.tbi')]
+        products.append(out/'split2vcf.summary.tsv')
+        if not all(p.is_file() for p in products) or stat_inventory(out,products)!=m.get('output_inventory'):return False
+        for c in requested:
+            stats=m['per_chromosome'][c]
+            if stats.get('chrom')!=c or stats.get('token')!=m['token']:return False
+            bounds=(stats['first_pos'],stats['last_pos'])
+            receipt=read_json(state/'completed'/(c+'.json'))
+            if [r['path'] for r in receipt['products']]!=[str(out/(c+s)) for s in ('.vcf.bgz','.vcf.bgz.tbi')]:return False
+            if completed_chrom(out,state,c,m['token'],bounds)!=stats:return False
+        print(json.dumps(dict(status='already_complete',output=str(out),chromosomes=requested,
+                              original_sources_unavailable=missing,validated_indexes=True)))
+        return True
+
+
 def dag_context(a):
     import pysam
     out = Path(a.out_dir)
@@ -507,21 +576,12 @@ def dag_context(a):
     state.mkdir(parents=True, exist_ok=True)
     (state / 'completed').mkdir(exist_ok=True)
     source_ids = {k: identity(getattr(a, k)) for k in FILES}
-    native_sha = hashlib.sha256(NATIVE_SOURCE.read_bytes()).hexdigest()
-    recipe = dict(schema=SCHEMA, version=VERSION, source_identity=source_ids,
-                  native_source_sha256=native_sha, compression_level=a.compression_level,
-                  orchestrator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                  reference='GRCh38', join='outer CHROM,POS,REF,ALT; one record per POS/REF',
-                  explicit_native_binary=identity(a.native_binary) if a.native_binary else None)
+    recipe = conversion_recipe(a,source_ids)
     with locked(out / '.split2vcf.lock', wait=True):
         path = state / 'manifest.json'
         if path.exists():
             saved = read_json(path)
-            old = saved['recipe']
-            if old != recipe:
-                raise ValueError('Conversion code/recipe changed; use a new output directory')
-            if digest(old) != saved['token']:
-                raise ValueError('Invalid original conversion identity')
+            recipe = compatible_recipe(saved,recipe)
             token = saved['token']
         else:
             if any(out.glob('chr*.vcf.bgz')):
@@ -745,6 +805,9 @@ def dag_submit(a):
 
 def dag_submit_locked(a):
     plan, job_dir = dag_plan(a)
+    labels = plan.setdefault('provenance',{}).setdefault('scheduler_job_names',{})
+    for job in plan['jobs']:
+        labels[job['id']]='allele3.alphag.'+job['id'].replace('partition_', 'split.')
     if a.dry_run:
         print(json.dumps(dict(status='plan_only',job_dir=str(job_dir),plan=plan),indent=2))
         return 0
@@ -752,18 +815,9 @@ def dag_submit_locked(a):
         print(json.dumps(dict(status='already_complete', job_dir=str(job_dir))))
         return 0
     import batch_runner
-    original = batch_runner.shell_text
-    def named(plan, job, out):
-        import re
-        text = original(plan, job, out)
-        label = 'alphagenome.' + job['id'].replace('partition_', 'split.')
-        return re.sub(r'^#BSUB -J .*$', '#BSUB -J "'+label+'"', text, count=1, flags=re.MULTILINE)
-    batch_runner.shell_text = named
-    try:
-        result = batch_runner.run_plan(plan, job_dir, mode=a.submit, write_only=a.write_cmd,
-                                      jobs_n=a.jobs, wait=a.wait=='TRUE', retry_failed=a.retry_failed)
-    finally:
-        batch_runner.shell_text = original
+    os.environ.pop("WORKFLOW_JOB_NAME",None)
+    result = batch_runner.run_plan(plan, job_dir, mode=a.submit, write_only=a.write_cmd,
+                                   jobs_n=a.jobs, wait=a.wait=='TRUE', retry_failed=a.retry_failed)
     print(json.dumps(dict(job_dir=str(job_dir),result=result),indent=2,default=str))
     return 0
 
@@ -775,7 +829,7 @@ def parser():
     examples = r"""Example:
   cd /work/sph-huangj/data/annot/alphagenome
   /work/sph-huangj/.conda/envs/allele3-evolution/bin/python alphag2vcf.py \
-    --submit hpc --queue v3-64
+    --submit hpc --queue 38
 
   --write-cmd     Generate the DAG without submission.
   --retry-failed  Retry failed jobs in the same frozen DAG.
@@ -806,14 +860,14 @@ A partial chromosome is rebuilt from its beginning. Completed parts are retained
     p.add_argument("--python", help="Worker Python with pysam; default current Python")
     p.add_argument("--submit", choices=("auto", "local", "hpc"), default=os.environ.get("submit", os.environ.get("SUBMIT", "auto")))
     p.add_argument("--job-dir", default=os.environ.get("ALLELE_JOB_DIR"))
-    p.add_argument("--queue", default=os.environ.get("ALLELE_JOB_QUEUE", os.environ.get("HPC_CPU_QUEUE", "v3-64")))
+    p.add_argument("--queue", default=os.environ.get("ALLELE_JOB_QUEUE", os.environ.get("HPC_CPU_QUEUE", "38")))
     p.add_argument("--job-cores", type=int, default=int(os.environ.get("ALLELE_JOB_CORES", "24")))
     p.add_argument("--job-memory-gb", type=int, default=int(os.environ.get("ALLELE_JOB_MEMORY_GIB", "32")))
     p.add_argument("--job-hours", type=int, default=int(os.environ.get("ALLELE_JOB_HOURS", "168")))
     p.add_argument("--wait", choices=("TRUE", "FALSE"), default=os.environ.get("SUBMIT_WAIT", "FALSE"))
     p.add_argument("--write-cmd", action="store_true", default=os.environ.get("ALLELE_WRITE_CMD") == "1")
     p.add_argument("--retry-failed", action="store_true", default=os.environ.get("ALLELE_RETRY_FAILED") == "1")
-    p.add_argument("--dry-run", action="store_true", help="Print plan; no compile, decompress or conversion")
+    p.add_argument("--dry-run","--plan-only", action="store_true", help="Print plan; no compile, decompress or conversion")
     p.add_argument("--partition-queue", help="Optional queue override for source jobs")
     p.add_argument("--partition-cores", type=int, default=2, help="CPU slots per chromosome split (scheduler may round up)")
     p.add_argument("--partition-memory-gb", type=int, default=4, help="GiB per chromosome split")
@@ -826,6 +880,7 @@ A partial chromosome is rebuilt from its beginning. Completed parts are retained
 
 
 def main(argv=None):
+    os.environ["WORKFLOW_NEEDS_R"]="0"
     argv = list(sys.argv[1:] if argv is None else argv)
     a = parser().parse_args(['--help'] if argv == ['help'] else argv)
     entry_defaults(a)
@@ -857,6 +912,7 @@ def main(argv=None):
     if Path(a.python).resolve() != Path(sys.executable).resolve():
         os.execv(a.python, [a.python, str(Path(__file__).resolve()), *argv])
     prepare_runtime(a.out_dir, write=True)
+    if reusable_catalogue(a):return 0
     # Fail before creating a plan or contacting LSF for missing/empty inputs.
     if not a.dry_run:
         for kind in FILES:
