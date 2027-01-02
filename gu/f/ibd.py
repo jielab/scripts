@@ -326,66 +326,112 @@ def merge(cfg, c, d):
     (base / "jobs" / (tag + ".complete")).write_text("GRCh38\n")
 
 
-def published(cfg):
-    """Reuse only an intact publication for this same cohort and inputs."""
-    dest = Path(cfg["publish"])
-    if not dest.exists() or (dest.is_dir() and not any(dest.iterdir())):
-        return False
-    marker = dest / "READY.json"
-    need(marker.is_file() and load(marker).get("run_key") == cfg["run_key"],
-         f"Different or incomplete IBDmix results at {dest}. Choose a separate --dir-publish.")
+def chromosome_files(c, meta):
+    """Map the existing worker layout to a self-contained chrN/chrN.* directory."""
+    tag = "chr" + c
+    paths = {f"raw/{name}": name for name in meta["files"]}
+    for sub, suffix in [("jobs", ".complete"), ("jobs", ".run.meta.tsv"),
+                        ("samples", ".txt"), ("qc", ".prepare.json"),
+                        ("qc", ".index.json"), ("qc", ".segments.tsv")]:
+        paths[f"{sub}/{tag}{suffix}"] = tag + suffix
+    paths[f"work/{tag}/merge/published.json"] = tag + ".published.json"
+    return paths
+
+
+def saved(cfg, c):
+    """Count only committed, intact chromosomes with compatible inputs and settings."""
+    tag = "chr" + c
+    folder = Path(cfg["publish"]) / tag
+    if not folder.exists():
+        return None
+    marker = folder / (tag + ".ready.json")
+    need(marker.is_file(), f"Missing chromosome receipt: {marker}")
     record = load(marker)
-    need(record["chroms"] == cfg["chroms"] and record["target"] == cfg["target"]
-         and record["grch"] == "38" and record["files"], f"Invalid {marker}")
+    need(record["chr"] == c and record["series"] == cfg["series"]
+         and record["key"] == cfg["keys"].get(c, record["key"]),
+         f"Incompatible {folder}. Check the inputs, options and code version.")
+    for path, expected in record["inputs"].items():
+        st = Path(path).stat()
+        need([st.st_size, st.st_mtime_ns] == expected, f"Changed input: {path}")
+    for name_, expected in record["files"].items():
+        need(stamp(folder / name_) == expected, f"Changed result: {folder / name_}")
+    meta = load(folder / (tag + ".published.json"))
+    need(set(record["files"]) == set(chromosome_files(c, meta).values())
+         and set(meta["files"]) == {row[0] for row in meta["stats"]} == set(meta["raw_stamps"])
+         and meta["n"] == load(folder / (tag + ".prepare.json"))["n"],
+         f"Invalid inventory: {folder}")
+    return meta
+
+
+def save_chromosome(cfg, c):
+    from tempfile import TemporaryDirectory
+    base, dest = Path(cfg["out"]), Path(cfg["publish"])
+    tag = "chr" + c
+    dest.mkdir(parents=True, exist_ok=True)
+    if saved(cfg, c):
+        return
+    meta = load(base / "work" / tag / "merge" / "published.json")
+    with TemporaryDirectory(prefix="." + tag + ".", dir=dest) as tmp:
+        stage = Path(tmp)
+        inventory = {}
+        for rel, filename in chromosome_files(c, meta).items():
+            src = base / rel
+            before = stamp(src)
+            if rel.startswith("raw/"):
+                need(meta["raw_stamps"][filename] == before, f"Changed calls: {src}")
+            shutil.copyfile(src, stage / filename)
+            inventory[filename] = stamp(stage / filename)
+            need(stamp(src) == before and inventory[filename][0] == before[0], f"Copy failed: {src}")
+        inputs = {p: cfg["stamps"][p] for p in cfg["common_files"] + cfg["inputs"][c]["files"]}
+        dump(stage / (tag + ".ready.json"), dict(chr=c, series=cfg["series"],
+             key=cfg["keys"][c], inputs=inputs, files=inventory))
+        os.rename(stage, dest / tag)
+    need(saved(cfg, c), f"Cannot verify {tag}")
+    print("Saved", dest / tag, flush=True)
+
+
+def published(cfg):
+    dest = Path(cfg["publish"])
+    marker = dest / "READY.json"
+    if not marker.exists():
+        return False
+    record = load(marker)
+    need(record.get("run_key") == cfg["series"] and record["chroms"] == list(LENGTH),
+         f"Incompatible publication: {dest}. Check --dir-publish.")
     for rel, expected in record["files"].items():
         need(stamp(dest / rel) == expected, f"Changed published file: {dest / rel}")
     return True
 
 
 def publish(cfg):
-    """Install a self-contained directory only after all chromosome merges pass."""
-    from tempfile import TemporaryDirectory
-
-    base = Path(cfg["out"])
+    """Recheck all 24 receipts before installing the final summary and compatibility links."""
+    from common import lock
     dest = Path(cfg["publish"])
-    if published(cfg):
-        return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".ibdmix.", dir=dest.parent) as tmp:
-        stage = Path(tmp)
-        inventory = {}
-
-        def save(rel, expected=None):
-            src = base / rel
-            out = stage / rel
-            before = stamp(src)
-            need(expected is None or expected == before, f"Changed merged calls: {src}")
-            out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, out)
-            need(stamp(src) == before and stamp(out)[0] == before[0], f"Copy failed: {src}")
-            inventory[rel] = stamp(out)
-
-        save("summary.tsv")
-        for c in cfg["chroms"]:
+    with lock(dest / ".merge.lock"):
+        records = {c: saved(cfg, c) for c in LENGTH}
+        need(all(records.values()), "Incomplete chromosomes; cannot merge")
+        if published(cfg):
+            return
+        inventory, rows = {}, []
+        for c, meta in records.items():
             tag = "chr" + c
-            merge = base / "work" / tag / "merge"
-            meta = load(merge / "published.json")
-            need(load(merge / "done.json")["stage"] == "merge", f"Missing {tag} merge")
-            need(meta["n"] == load(base / "qc" / (tag + ".prepare.json"))["n"]
-                 and set(meta["raw_stamps"]) == set(meta["files"]) == {row[0] for row in meta["stats"]},
-                 f"Invalid {tag} inventory")
-            for name_, st in meta["raw_stamps"].items():
-                save("raw/" + name_, st)
-            for sub, suffix in [("jobs", ".complete"), ("jobs", ".run.meta.tsv"),
-                                ("samples", ".txt"), ("qc", ".prepare.json"),
-                                ("qc", ".index.json"), ("qc", ".segments.tsv")]:
-                save(f"{sub}/{tag}{suffix}")
-            save(f"work/{tag}/merge/published.json")
-        ready = {key: cfg[key] for key in ("mode", "grch", "target", "chroms", "refs", "lod",
-                 "min_length", "mask_mode", "run_key", "batch_size")}
-        dump(stage / "READY.json", dict(ready, files=inventory))
-        # The staging directory and its destination are on the same filesystem.
-        # A concurrent publication into a nonempty destination cannot be replaced.
-        os.rename(stage, dest)
-    need(published(cfg), f"Cannot verify {dest}")
-    print("Published", dest, flush=True)
+            folder = dest / tag
+            marker = folder / (tag + ".ready.json")
+            inventory[str(marker.relative_to(dest))] = stamp(marker)
+            rows.extend((c, meta["n"], cfg["mask_mode"], *row) for row in meta["stats"])
+            # Preserve the legacy report and allele3 paths without copying calls.
+            for rel, filename in chromosome_files(c, meta).items():
+                src, dst = folder / filename, dest / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.exists():
+                    os.link(src, dst)
+                need(dst.samefile(src), f"Conflicting file: {dst}")
+                inventory[rel] = stamp(dst)
+        tmp = dest / ".summary.tsv.part"
+        tsv(tmp, "chr n mask_mode file native_segments passing_lod_length", rows)
+        os.replace(tmp, dest / "summary.tsv")
+        inventory["summary.tsv"] = stamp(dest / "summary.tsv")
+        ready = {k: cfg[k] for k in ("mode", "grch", "target", "refs", "lod",
+                                      "min_length", "mask_mode", "batch_size")}
+        dump(dest / "READY.json", dict(ready, chroms=list(LENGTH), run_key=cfg["series"], files=inventory))
+        print("Merged", dest / "summary.tsv", flush=True)

@@ -7,7 +7,10 @@ cat <<'HELP'
 GU | Archaic segments and local haplotype trees | GRCh38
   ./gu.sh phyml,ibdmix             Submit both modules independently for YGB
   ./gu.sh ibdmix,phyml             Submit the same modules in reverse order
-  ./gu.sh ibdmix                   Prepare, score, merge and publish segments
+  ./gu.sh ibdmix                   Single batch: one job. Multiple: prepare, score array, merge
+  ./gu.sh ibdmix --target ygb --chr 1-10
+  ./gu.sh ibdmix --target ygb --chr 11-22,X,XY
+  Final merge requires saved + selected chromosomes to cover 1-22,X,XY.
   ./gu.sh phyml                    Infer local haplotype trees at COJO leads
   ./gu.sh phyml,ibdmix check       Validate inputs and programs without submission
   ./gu.sh phyml,ibdmix plan        Preview the jobs without writing files
@@ -23,14 +26,14 @@ GU | Archaic segments and local haplotype trees | GRCh38
     data/gen/1kg/38/pfile/         1KG PGEN files
     data/gwas/main/common/bald0/gwas/bald0.jma.cojo2   Default PhyML loci
     analysis/gu/ibdmix/38/COHORT/  Jobs, batch files and merge checks
-    data/gen/COHORT/38/ibdmix/     Merged calls, sample lists, QC, summary.tsv and READY.json
+    data/gen/COHORT/38/ibdmix/     chrN/chrN.* plus summary.tsv and READY.json after full merge
     analysis/gu/phyml/38/COHORT/   Local trees by COJO filename
 
   --target ygb|1kg                 Cohort for all selected modules [ygb]
   --chr LIST                       IBDmix [autosome], phyml [autosome,X,XY]
   --batch-size N                   YGB PSAM rows per batch [100000]
-  --parallel-chr N                 Active YGB chromosome pipelines [2]
-  --jobs N                         Concurrent tasks per LSF array [8]
+  --parallel-chr N                 Maximum active YGB chromosomes [0 = unlimited]
+  --jobs N                         Concurrent score or tree tasks per chromosome array [8]
   --cores N                        Worker threads for IBDmix [5] or phyml [8]
   --submit auto|local|hpc          Execution [auto]
   --queue NAME --wait TRUE|FALSE   LSF queue [38], wait for completion [FALSE]

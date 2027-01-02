@@ -30,7 +30,7 @@ def parser(mode):
     p.add_argument("--grch", choices=["38"], default="38", help="GRCh38 analysis")
     p.add_argument(
         "--chr", default=None if joint else ("autosome" if ib else "autosome,X,XY"),
-        help="Default: autosomes for ibdmix, autosomes + X and XY for phyml",
+        help="IBDmix defaults to autosomes. Merge requires 1-22,X,XY across submissions. PhyML defaults to autosomes,X,XY.",
     )
     p.add_argument("--dir-target", help="PGEN directory or chr prefix")
     p.add_argument("--archaic-path", help="merged GRCh38 VCF directory")
@@ -53,7 +53,7 @@ def parser(mode):
     p.add_argument("--queue", default="38")
     p.add_argument("--cores", type=int, default=None if joint else (5 if ib else 8),
                    help="threads per worker (ibdmix 5, phyml 8)")
-    p.add_argument("--jobs", type=int, default=8, help="LSF concurrency per chromosome array")
+    p.add_argument("--jobs", type=int, default=8, help="maximum concurrent LSF tasks per chromosome array")
     p.add_argument("--memory-cap", default=None if joint or ib else "64G",
                    help="optional LSF reservation per host (ibdmix: queue default, phyml: 64G)")
     p.add_argument("--walltime", default="120:00")
@@ -62,10 +62,11 @@ def parser(mode):
         p.add_argument(
             "--parallel-chr",
             type=int,
-            default=2,
-            help="YGB chromosome pipelines active at once to limit shard storage; 0 for all",
+            default=0,
+            help="Maximum active YGB chromosomes; 0 allows all selected chromosomes",
         )
-        p.add_argument("--batch-size", type=int, default=100000, help="YGB PSAM rows per batch. Single-batch chromosomes run prepare, score and merge in one job.")
+        p.add_argument("--batch-size", type=int, default=100000,
+                       help="YGB PSAM rows per batch. Multiple batches score in an LSF array.")
         p.add_argument("--dir-publish", help="permanent directory [data/gen/COHORT/38/ibdmix]")
         p.add_argument(
             "--mask-dir",
@@ -405,6 +406,19 @@ def config(mode, a):
     print("Min INFO:", cfg["min_info"], " min call:", cfg["min_call"], " refs:", ",".join(refs))
     for k in ("submit", "action", "wait", "jobs", "queue", "walltime", "parallel_chr"):
         cfg.pop(k, None)
+    if ib:
+        # Keep chromosome receipts stable across different --chr selections.
+        def digest(obj):
+            return hashlib.blake2b(json.dumps(obj, sort_keys=True).encode(), digest_size=16).hexdigest()
+
+        shared = {k: cfg[k] for k in ("target", "grch", "refs", "min_info", "min_call", "mask_mode",
+                  "mask_dir", "batch_size", "mac", "lod", "min_length", "keep_males", "code", "pgenlib")}
+        cfg["series"] = digest([shared, str(prefix), str(arc), digest(baseline),
+                                {p: cfg["stamps"][p] for p in cfg["common_files"]}])
+        cfg["keys"] = {c: digest([cfg["series"], cfg["inputs"][c], cfg["batches"][c],
+                                  {p: cfg["stamps"][p] for p in cfg["inputs"][c]["files"]}])
+                       for c in wanted}
+        return cfg
     # Bind completed stages to their inputs without a persistent submission file.
     cfg["run_key"] = hashlib.blake2b(json.dumps(cfg, sort_keys=True, allow_nan=False).encode(),
                                      digest_size=16).hexdigest()
@@ -430,8 +444,9 @@ def finished(cfg, c, stage, i=0):
     if not path.is_file():
         return False
     done = load(path)
+    key = cfg["keys"][c] if cfg["mode"] == "ibdmix" else cfg["run_key"]
     need((done.get("run_key"), done.get("stage"), done.get("chr"), done.get("index"))
-         == (cfg["run_key"], stage, c, i), f"Incompatible results at {path.parent}. Use --dir-out.")
+         == (key, stage, c, i), f"Incompatible results at {path.parent}. Use --dir-out.")
     return True
 
 
@@ -450,14 +465,23 @@ def complete(cfg, c):
 
 
 def worker(cfg, c, stage, i):
-    base = Path(cfg["out"])
-    if stage == "pipeline":
-        # Reuse the existing stage locks, input checks and completion markers.
-        batch, = cfg["batches"][c]
-        worker(cfg, c, "prepare", 0)
-        worker(cfg, c, "score", batch)
-        worker(cfg, c, "merge", 0)
+    if stage in ("pipeline", "merge"):
+        check_files(cfg, c)
+        if ibd.saved(cfg, c):
+            return
+        if stage == "pipeline" and not complete(cfg, c):
+            batch, = cfg["batches"][c]
+            run_stage(cfg, c, "prepare", 0)
+            run_stage(cfg, c, "score", batch)
+        run_stage(cfg, c, "merge", 0)
+        need(complete(cfg, c), f"Missing chr{c} merge")
+        ibd.save_chromosome(cfg, c)
         return
+    run_stage(cfg, c, stage, i)
+
+
+def run_stage(cfg, c, stage, i):
+    base = Path(cfg["out"])
     if stage in ("summary", "publish"):
         for ch in cfg["chroms"]:
             check_files(cfg, ch)
@@ -470,13 +494,9 @@ def worker(cfg, c, stage, i):
                  run_key=cfg["run_key"], files={name: stamp(base / name)
                      for name in ("summary.tsv", "full_affinity.tsv")}))
         else:
-            rows = []
-            for ch in cfg["chroms"]:
-                need(complete(cfg, ch), "incomplete chr" + ch)
-                p = load(base / "work" / ("chr" + ch) / "merge" / "published.json")
-                rows.extend((ch, p["n"], cfg["mask_mode"], *k) for k in p["stats"])
-            tsv(base / "summary.tsv", "chr n mask_mode file native_segments passing_lod_length", rows)
+            # An ended dependency may have failed. Never merge a partial set.
             ibd.publish(cfg)
+            return
         print("DONE", base / "summary.tsv")
         return
     check_files(cfg, c)
@@ -511,7 +531,8 @@ def worker(cfg, c, stage, i):
         else:
             raise ValueError("unknown stage")
         check_files(cfg, c)
-        dump(temp / "done.json", dict(stage=stage, chr=c, index=i, run_key=cfg["run_key"]))
+        key = cfg["keys"][c] if cfg["mode"] == "ibdmix" else cfg["run_key"]
+        dump(temp / "done.json", dict(stage=stage, chr=c, index=i, run_key=key))
         os.replace(temp, dest)
         if stage == "merge" and not cfg["keep_shards"]:
             for path in (dest.parent / "prepare").glob("batch*.bin.gz"):
@@ -544,7 +565,10 @@ def prepare(a, cfg):
         and not os.environ.get("LSB_JOBID")
         and (shutil.which("bsub") or os.environ.get("submit") == "hpc" or str(HERE).startswith("/work/"))
     )
-    if not preview and cfg["mode"] == "ibdmix" and ibd.published(cfg):
+    if cfg["mode"] == "ibdmix":
+        cfg["saved"] = [c for c in ibd.LENGTH if ibd.saved(cfg, c)]
+    if cfg["mode"] == "ibdmix" and ibd.published(cfg):
+        need(len(cfg["saved"]) == len(ibd.LENGTH), "Missing published chromosomes")
         print("Verified permanent output", cfg["publish"])
         return
     if hpc and not preview:
@@ -557,6 +581,8 @@ def prepare(a, cfg):
         print("Preview only. No jobs submitted or results written.")
     else:
         for c in cfg["chroms"]:
+            if c in cfg.get("saved", []):
+                continue
             finished(cfg, c, "prepare")
             if cfg["mode"] == "ibdmix":
                 if not complete(cfg, c):
@@ -583,7 +609,8 @@ def dispatch(a, cfg, hpc):
     scripts = Path(tempfile.mkdtemp(prefix="submit.", dir=jobs)) if hpc and not preview else None
 
     def submit(c, stage, indices=None, deps=None):
-        label = f"gu.{cfg['target']}.{cfg['mode']}.chr{c}.{stage}"
+        suffix = "merge" if stage == "publish" else stage
+        label = f"gu.{cfg['target']}.{cfg['mode']}.chr{c}.{suffix}"
         tag = label
         if indices is not None:
             tag += "[" + ranges(indices) + "]%" + str(min(len(indices), a.jobs))
@@ -598,8 +625,6 @@ def dispatch(a, cfg, hpc):
         slots = a.cores if stage not in ("summary", "merge", "publish") else 1
         from qiming_resources import cpu_slots
         hh, mm = map(int, a.walltime.split(":"))
-        if stage == "score":
-            slots = min(slots, len(cfg["refs"]))
         memory = cfg["memory_gb"]
         # cpu_slots requires a positive planning value. 1 GiB is below one
         # CPU slot on every supported queue and is never sent to LSF.
@@ -656,31 +681,44 @@ def dispatch(a, cfg, hpc):
         return jid
 
     ends = []
-    for c in cfg["chroms"]:
-        ib = cfg["mode"] == "ibdmix"
-        if not preview and ib and complete(cfg, c):
-            continue
-        stage = "score" if ib else "tree"
-        indices = cfg["batches"][c] if ib else [i for i, r in enumerate(cfg["leads"], 1) if r["c"] == c]
-        todo = [i for i in indices if preview or not finished(cfg, c, stage, i)]
-        deps = []
-        if ib and a.target == "ygb" and a.parallel_chr and len(ends) >= a.parallel_chr:
-            deps = [ends[-a.parallel_chr]]
-        # Determine topology from the full layout, even on partial retries.
-        if ib and len(indices) == 1:
-            ends.append(submit(c, "pipeline", deps=deps))
-            continue
-        if todo:
-            if preview or not finished(cfg, c, "prepare"):
-                deps = [submit(c, "prepare", None, deps)]
-            deps = [submit(c, stage, todo, deps)]
-        if ib:
-            deps = [submit(c, "merge", None, deps)]
-        ends.extend(deps)
-    final = "publish" if cfg["mode"] == "ibdmix" else "summary"
-    end = submit("all", final, None, ends)
+    if cfg["mode"] == "ibdmix":
+        saved = set(cfg["saved"])
+        for c in cfg["chroms"]:
+            if c in saved:
+                print(f"Reusing saved chr{c}")
+                continue
+            deps = []
+            if a.target == "ygb" and a.parallel_chr and len(ends) >= a.parallel_chr:
+                deps = [ends[-a.parallel_chr]]
+            batches = cfg["batches"][c]
+            if len(batches) == 1:
+                ends.append(submit(c, "pipeline", deps=deps))
+                continue
+            # Only the merge job publishes. A retry reuses successful batches.
+            if preview or not complete(cfg, c):
+                todo = [i for i in batches if preview or not finished(cfg, c, "score", i)]
+                if todo:
+                    if preview or not finished(cfg, c, "prepare"):
+                        deps = [submit(c, "prepare", deps=deps)]
+                    deps = [submit(c, "score", todo, deps)]
+            ends.append(submit(c, "merge", deps=deps))
+        missing = [c for c in ibd.LENGTH if c not in saved and c not in cfg["chroms"]]
+        if missing:
+            autosomes = [int(c) for c in missing if c.isdigit()]
+            names = ([ranges(autosomes)] if autosomes else []) + [c for c in missing if not c.isdigit()]
+            print(f"chr {','.join(names)} are still needed, in order to merge.", flush=True)
+        else:
+            ends = [submit("all", "publish", deps=ends)]
+    else:
+        for c in cfg["chroms"]:
+            todo = [i for i, r in enumerate(cfg["leads"], 1) if r["c"] == c
+                    and (preview or not finished(cfg, c, "tree", i))]
+            if todo:
+                deps = [submit(c, "prepare")] if preview or not finished(cfg, c, "prepare") else []
+                ends.append(submit(c, "tree", todo, deps))
+        ends = [submit("all", "summary", deps=ends)]
     if not preview and hpc and a.wait == "TRUE":
-        return end
+        return ends
 
 
 def run(requests):
@@ -697,13 +735,17 @@ def run(requests):
     pending = []
     for item in prepared:
         if item is not None:
-            jid = dispatch(*item)
-            if jid:
-                pending.append((jid, item[1]))
-    for jid, cfg in pending:
-        subprocess.run(["bwait", "-w", f"ended({jid})"], check=True)
+            ids = dispatch(*item)
+            if ids:
+                pending.append((ids, item[1]))
+    for ids, cfg in pending:
+        for jid in ids:
+            subprocess.run(["bwait", "-w", f"ended({jid})"], check=True)
         if cfg["mode"] == "ibdmix":
-            need(ibd.published(cfg), "IBDmix publication failed. Inspect the LSF logs.")
+            for c in cfg["chroms"]:
+                need(ibd.saved(cfg, c), f"Missing chr{c}. Inspect the LSF logs.")
+            if set(cfg["saved"]).union(cfg["chroms"]) == set(ibd.LENGTH):
+                need(ibd.published(cfg), "IBDmix merge failed. Inspect the LSF logs.")
         else:
             marker = Path(cfg["out"]) / "READY.json"
             need(marker.is_file() and load(marker)["run_key"] == cfg["run_key"],
