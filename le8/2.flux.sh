@@ -25,7 +25,7 @@ Options:
   --endpoint-file FILE   Prespecified one-column ICD-10 three-character codes and DEATH.
                          With no file, use the local training vocabulary.
   --machine auto|local|hpc  Execution environment [auto].
-  --device auto|gpu|cpu  Auto selects GPU on HPC and available hardware locally.
+  --device auto|gpu|cpu  Training requires CUDA. CPU is limited to non-training stages.
   --gpus N               GPUs for training [1]; accumulation adjusts to preserve global batch.
   --cores N              Per-job CPU budget [site default].
   --no-ablation          Skip the two additional fits (7 jobs on HPC).
@@ -49,7 +49,7 @@ After all analysis jobs have finished successfully, generate the reports separat
 Preview the analysis jobs
   ./2.flux.sh run --plan-only
 Small synthetic example
-  ./2.flux.sh demo --device cpu --cores 2
+  ./2.flux.sh demo --device gpu --cores 2
 HELP
 }
 case "${1:-}" in ""|help|-h|--help) usage; exit 0;; esac

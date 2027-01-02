@@ -58,7 +58,7 @@ def workflow(root):
     write_data(root)
     inputs(root/'data',root)
     opts=['--analysis-root',root/'out','--traits','cvd_cad','--submit','local','--cores',1]
-    print(call('run',*opts,'--data',root/'data','--dir-pgs',root/'gwas/main/common',
+    print(call('fit_risk_models','--former','off',*opts,'--data',root/'data','--dir-pgs',root/'gwas/main/common',
              '--biom','prot,met','--flux','required','--flux-root',root/'flux_demo','--cojo-root',root/'scores',
              '--iterations',8,'--trees',6,'--modules',3,'--budget',8,'--bootstrap',22))
     call('paper',*opts)

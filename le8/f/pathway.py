@@ -66,11 +66,11 @@ def prior():
     a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
     archived_edges(a.root,a.out,a.gmt)
     sets=gmt(a.gmt);tables=[];coverage=[]
-    for f in sorted((a.root/'main').glob('*/prot/module_members.csv')):
+    for f in sorted((a.root/'fit_risk_models').glob('*/prot/module_members.csv')):
         y=f.parents[1].name
         v,h=ora(sets,pd.read_csv(f.with_name('marker_pool.csv')),pd.read_csv(f))
         tables.append(v.assign(Y=y));coverage.append(h.assign(Y=y))
-    if not tables:raise ValueError('Need main/Y/prot/module_members.csv and marker_pool.csv')
+    if not tables:raise ValueError('Need fit_risk_models/Y/prot/module_members.csv and marker_pool.csv')
     z=pd.concat(tables,ignore_index=True)
     if z.empty:raise ValueError('No pathways with 5 to 300 assayed members')
     z['q_across_requested']=bh(z.p)
@@ -108,7 +108,7 @@ def padded(p,n):
 def archived_edges(root,dest,gmtfile):
     sets=gmt(gmtfile)
     raw=[];counts=[]
-    for f in sorted((root/'main').glob('*/prot/pillar_edges.csv')):
+    for f in sorted((root/'fit_risk_models').glob('*/prot/pillar_edges.csv')):
         y=f.parents[1].name
         edges=pd.read_csv(f)
         labels=pd.read_csv(f.with_name('pillar_recovery.csv')).pillar.unique()

@@ -131,6 +131,7 @@ def validation_loss(model, loader, device, max_batches, *, distributed=False):
 def train_world(cfg, requested_device='auto', *, resume=False, replace=False):
     if resume and replace: raise ValueError('--resume and --replace cannot be combined for training')
     device = choose_device(requested_device)
+    if device.type!='cuda':raise RuntimeError('HealthFlux training requires CUDA')
     torch.set_num_threads(int(cfg['resources']['cores']))
     world = int(os.getenv('WORLD_SIZE','1')); rank = int(os.getenv('RANK','0'))
     distributed = world > 1
@@ -376,8 +377,10 @@ def _outcome_counts(arrays, horizon):
 
 
 def fit_readout(cfg, requested_device='auto', *, replace=False):
+    device = choose_device(requested_device)
+    if device.type!='cuda':raise RuntimeError('HealthFlux readout training requires CUDA')
     extract_states(cfg,requested_device,replace=replace)
-    device = choose_device(requested_device); seed_all(int(cfg['seed']))
+    seed_all(int(cfg['seed']))
     train, tm = risk_cache(cfg,'train'); valid, vm = risk_cache(cfg,'validation')
     rc = cfg['readout']; horizon=float(rc['horizon_years'])
     if min(int(rc[k]) for k in ('batch_size','epochs','patience','min_cases')) < 1:

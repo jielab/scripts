@@ -7,6 +7,8 @@ import pandas as pd
 from scipy.stats import spearmanr
 from sklearn.linear_model import enet_path
 from threadpoolctl import threadpool_limits
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from cohort import find_file,load_biom,tsv,num,SCORES,split_groups
 from predict import fit_risk,features,paired,curve
 from deep import scalar
@@ -167,18 +169,24 @@ def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True)
     # The grouping hash is independent of questionnaire, outcome and biomarker values.
     outer=split_groups(group,o.seed+127)%o.outer_folds
     inner=split_groups(group,o.seed+409)%o.inner_folds
-    g={}
-    for a in range(o.outer_folds):
-        for b in range(o.inner_folds):
-            idx=np.flatnonzero(fit&(outer==a)&(inner==b))
-            if len(idx)<5:raise ValueError('Too few proxy training families per fold')
-            g[a,b]=gram(x,Y,idx)
     if panels is None:panels=panel_masks(names)
     if Y.shape[1]!=len(domains) or not np.isfinite(Y[fit]).all():raise ValueError('Invalid proxy targets')
-    scores={k:np.zeros_like(Y,float) for k in panels};coeff=[];tuning=[];coverage=[]
-    for a in range(o.outer_folds):
+    scores={k:np.zeros_like(Y,float) for k in panels}
+    # A clinical/Former fold owns its own budget. Do not multiply its workers
+    # by another pool inside the outcome-specific proxy search.
+    ncores=getattr(o,'cores',1)
+    workers=min(getattr(o,'fold_jobs',1) or 1,ncores,o.outer_folds) if record_qc else 1
+    other=np.flatnonzero(~fit)
+    def get_gram(key):
+        a,b=key
+        idx=np.flatnonzero(fit&(outer==a)&(inner==b))
+        if len(idx)<5:raise ValueError('Too few proxy training families per fold')
+        return key,gram(x,Y,idx)
+
+    def train(a):
+        coeff=[];tuning=[];coverage=[];models={}
         pieces=[sum(g[h,b] for h in range(o.outer_folds) if h!=a) for b in range(o.inner_folds)]
-        tr=sum(pieces);hold=np.flatnonzero(fit&(outer==a));other=np.flatnonzero(~fit)
+        tr=sum(pieces);hold=np.flatnonzero(fit&(outer==a))
         mu,sd,ok=standard(tr,p,min_fraction)
         if record_qc:coverage.extend(dict(fold=a+1,marker=k,passed=ok[i],measured=tr[0,1+p+i]/tr[0,0]) for i,k in enumerate(names))
         for tag,mask in panels.items():
@@ -201,8 +209,28 @@ def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True)
                 for i,coef,m,s in zip(ix,b,center,scale):
                     coeff.append(dict(panel=tag,domain=key,fold=a+1,marker=names[i],
                                       center=m,scale=s,coefficient=coef,intercept=av))
-                scores[tag][hold,j]=apply(x,hold,result)
-                scores[tag][other,j]+=apply(x,other,result)/o.outer_folds
+                models[tag,j]=result
+        return hold,models,coeff,tuning,coverage
+
+    def predict_column(key):
+        # One writer per output column. Preserve the original fold summation
+        # order for averages on tune/calibration/test families.
+        tag,j=key
+        column=scores[tag][:,j]
+        for hold,models,_,_,_ in trained:
+            column[hold]=apply(x,hold,models[key])
+            column[other]+=apply(x,other,models[key])/o.outer_folds
+
+    limits=threadpool_limits(limits=min(6,ncores//workers)) if workers>1 else nullcontext()
+    with limits, (ThreadPoolExecutor(max_workers=workers) if workers>1 else nullcontext()) as pool:
+        dispatch=pool.map if pool is not None else map
+        cells=((a,b) for a in range(o.outer_folds) for b in range(o.inner_folds))
+        g=dict(dispatch(get_gram,cells))
+        trained=list(dispatch(train,range(o.outer_folds)))
+        list(dispatch(predict_column,trained[0][1]))
+    coeff=[];tuning=[];coverage=[]
+    for _,_,b,t,c in trained:
+        coeff.extend(b);tuning.extend(t);coverage.extend(c)
     return scores,pd.DataFrame(coeff),pd.DataFrame(tuning),pd.DataFrame(coverage)
 
 def diagnostics(d,Y,est,u,domains=DOMAINS):
@@ -398,7 +426,7 @@ def holdout(d,u,X,Y,names,o,out,cohort,focus):
             if cohort=='common':
                 # Matched nicotine comparison on the alcohol-eligible sample. Keep names distinct.
                 extra,extra_pairs,t2,f2=assay_arms(d,u,Y,est,domains,'nicotine',genetic)
-                use={k for k in extra if k.startswith('nicotine_')}
+                use=[k for k in extra if k.startswith('nicotine_')]
                 scores.update({k:extra[k] for k in use})
                 terms+=[v for v in t2 if v['arm'] in use]
                 fits+=f2

@@ -5,9 +5,21 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
 cat <<'HELP'
 LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
-  ./le8.sh run [options]           One local or LSF task per trait
-  ./le8.sh paper [--traits CSV]    Pool matching completed analyses via LSF on HPC
-  ./le8.paper.sh run [options]     Same as paper
+  ./le8.sh run                     Run all four modules in the order below
+  ./le8.sh fit_risk_models         Fit M1-M4, compare matched tails and test proxy panels (18 traits)
+  ./le8.sh prepare_cv_folds        Prepare 10 family-based folds for each available CVD cohort
+  ./le8.sh train_transformer       Fit Transformers on one GPU and save each fold's best weights
+  ./le8.sh evaluate_predictions    Score held-out participants, assess calibration and generate paper/
+  ./le8.sh check [--flux-root DIR] Check existing Flux data
+  ./le8.paper.sh run               Alias for ./le8.sh evaluate_predictions
+  Combine modules in order, e.g. ./le8.sh fit_risk_models,prepare_cv_folds
+
+  Analysis directories
+    fit_risk_models/Y/          Trait-specific risk models, matched analyses and proxies
+    prepare_cv_folds/Y/         Fold inputs, private assessment records and tables
+    train_transformer.GPU/      Training logs and status. Parameters are under --model-root
+    evaluate_predictions/Y/     Held-out assessment by model version
+    paper/                      Combined tables and figures
 
   --traits CSV, --Y CSV            Default (one matching PGS per trait)
     ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,dementia,edu,gout,height,mdd,poag,ra,stroke_i,t2dm,uc
@@ -54,7 +66,14 @@ LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
   --bootstrap N --seed N           Paired family resamples [500, min 20], seed [2026]
   --analysis-root DIR              Output [DIR_ANALYSIS/le8]
   --submit auto|local|hpc          Execution [auto]
-  --queue NAME --cores N           LSF queue [38] and CPU budget [24]
+  --model-root DIR                 Override LE8_MODEL_ROOT or the host default
+                                   HPC /work/sph-huangj/data/AI_model/trained/le8
+                                   SMI /mnt/f/data/AI_model/trained/le8
+  --queue NAME --cores N           CPU queue [38] and cores per CPU job [24]
+  --gpu-queue NAME --gpu-cores N   train_transformer only. Queue [8v100-32-sc] and host cores [8]
+  --fold-jobs N                    Parallel CPU folds [auto, 4 x 6 threads with 24 cores]
+                                   Range 1-10. One neural fold at a time per GPU.
+                                   Also controls independent proxy discovery folds.
   Tail audit is automatic for incident endpoints, all 8 scores and fit-only tails.
   Three CVD outcomes lead. Other traits are checks only.
   Reports: paper/Former.xlsx, CVD.xlsx, CVD.csv, Validation.xlsx, Standard.xlsx, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
@@ -65,7 +84,6 @@ LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
   --idp-map FILE                       Optional reviewed TSV field,label (replaces built-in list)
   --epochs N --patience N              Maximum epochs [12], early stopping [3]
   --former-batch N                     PyTorch batch size [1024]
-  --former-device auto|cpu|cuda        Default auto, GPU only when available in allocation
   LE8_TORCH_PYTHON                     Optional explicit Python for PyTorch only
   --tables-only                    Paper mode only. Skip paper/ figures and XLSX
   --plan-only                      Print requested jobs without reading inputs
@@ -73,7 +91,15 @@ LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
   -h, --help                       Show this page
 
 Examples
+  ./le8.sh run
   ./le8.sh run --plan-only
+  ./le8.sh run --gpu-queue 2v100-32-e5
+  ./le8.sh fit_risk_models,prepare_cv_folds    HPC. Copy prepare_cv_folds/Y/input/ to SMI
+  ./le8.sh train_transformer                   SMI. Copy the permanent model tree back to HPC
+  ./le8.sh evaluate_predictions                HPC. No train_transformer.GPU/ transfer required
+  Keep prepare_cv_folds/Y/private/ on the original host. Use only authorized sites for participant data.
+  --traits must match at each step if limiting the analysis. Repeat scientific options for separate fit_risk_models and prepare_cv_folds.
+  ./le8.sh run --cores 48 --fold-jobs 8 --traits cvd_cad,cvd_afib,stroke_i
   ./le8.sh run --check-only --traits cvd_cad,edu
   ./le8.sh run --traits cvd_cad,cvd_afib,stroke_i
   ./le8.sh run --submit hpc --queue 38 --cores 24
@@ -81,7 +107,7 @@ Examples
 HELP
 }
 if (($#==0)); then usage; exit; fi
-case "$1" in run|paper) ;; -h|--help) usage; exit ;; *) usage; exit 2 ;; esac
+case "$1" in run|paper|check|fit_risk_models|fit_risk_models,*|prepare_cv_folds|prepare_cv_folds,*|train_transformer|train_transformer,*|evaluate_predictions) ;; -h|--help) usage; exit ;; *) usage; exit 2 ;; esac
 mode=auto
 args=("$@")
 while (($#)); do
@@ -89,21 +115,45 @@ while (($#)); do
         -h|--help) usage; exit ;;
         --submit) mode=${2:?missing submit mode}; shift ;;
         --submit=*) mode=${1#*=} ;;
-        --plan-only|paper) export WORKFLOW_NEEDS_R=0 ;;
+        --plan-only|paper|check) export WORKFLOW_NEEDS_R=0 ;;
     esac
     shift
 done
+case ${args[0]} in train_transformer|train_transformer,*|evaluate_predictions) export WORKFLOW_NEEDS_R=0 ;; esac
 export submit="$mode"
-if [[ " ${args[*]} " == *" --plan-only "* ]]; then
+if [[ ${args[0]} == check || " ${args[*]} " == *" --plan-only "* ]]; then
     export PYTHON_BIN="$(command -v python3)"
 fi
 [[ -r "$root/../0f/trait_runner.py" ]] || { echo 'Install le8/ next to the scripts/0f/ directory.' >&2; exit 2; }
+export LE8_TRAIN_QUEUE="${LE8_TRAIN_QUEUE:-${LE8_GPU_QUEUE:-8v100-32-sc}}"
 source "$root/../0f/0os.sh"
+if [[ -z ${LE8_TORCH_PYTHON:-} ]]; then
+    # Use the same ai installation as EMS120 / HealthFlux. Do not activate
+    # it for the statistics or R processes. Only the isolated worker needs torch.
+    fallback=$(command -v python3)
+    if [[ $submit == hpc && -x ${LE8_PYTHON:-} ]]; then fallback=$LE8_PYTHON; fi
+    for envdir in "${CONDA_PREFIX:-}" "$DIR_WORK/.conda/envs/ai" "$HOME/.conda/envs/ai"; do
+        if [[ ${envdir##*/} == ai && -x $envdir/bin/python ]]; then
+            fallback=$envdir/bin/python
+            break
+        fi
+    done
+    source "$root/../0f/local_runtime.sh"
+    LE8_TORCH_PYTHON=$(workflow_local_runtime ai python "$fallback")
+    if [[ ${CONDA_PREFIX:-} == */ai && -x $CONDA_PREFIX/bin/python ]]; then
+        LE8_TORCH_PYTHON=$CONDA_PREFIX/bin/python
+    fi
+fi
+export LE8_TORCH_PYTHON
+if [[ $submit == local && ! -v CUDA_VISIBLE_DEVICES ]]; then export CUDA_VISIBLE_DEVICES=0; fi
 export PYTHONDONTWRITEBYTECODE=1
 python_bin=${LE8_PYTHON:-${PYTHON_BIN:-python3}}
 if [[ $submit == hpc && ! -x $python_bin ]]; then
     for bin in "${PYTHON_BIN:-}" "$SHARED_PYTHON"; do
         if [[ -x $bin ]]; then python_bin=$bin; break; fi
     done
+fi
+if [[ ${args[0]} == check ]]; then
+    exec "$python_bin" "$root/f/main.py" run --check-flux "${args[@]:1}"
 fi
 exec "$python_bin" "$root/f/main.py" "${args[@]}"

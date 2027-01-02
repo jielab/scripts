@@ -3,7 +3,6 @@ All transformations and proxy screens are confined to outer fitting families.
 """
 from pathlib import Path
 from collections import defaultdict
-from functools import lru_cache
 import sys,os,tempfile,subprocess,json,copy,time,shutil
 import numpy as np
 import pandas as pd
@@ -13,7 +12,7 @@ from cohort import SCORES
 from metrics import censoring,platt,baseline_row,auc
 from predict import features,fit_risk
 from proxy_seek import proxy_seek,clinical
-from validation import partition,roles,contrast
+from validation import partition,roles,contrast,run_folds
 from landmark import extract
 from masked import flags
 from tails import topk,twins
@@ -32,66 +31,63 @@ def zscale(X,fit,raw=False):
 def record(tables,key,meta,**kw):
     tables[key].append({**meta,**kw})
 
-@lru_cache(maxsize=1)
-def python_bin():
-    forced=os.getenv('LE8_TORCH_PYTHON')
-    candidates=[forced] if forced else [sys.executable]+[str(Path(p)/'bin/python') for p in [
-        os.getenv('FLUX_ENV','/nonexistent'),Path.home()/'anaconda3/envs/ai',Path.home()/'miniforge3/envs/ai',
-        Path.home()/'.conda/envs/ai',Path(os.getenv('OS_GU_CONDA','/nonexistent'))/'envs/ai',
-        Path(os.getenv('DIR_WORK','/nonexistent'))/'.conda/envs/ai']]
-    for p in candidates:
-        if Path(p).is_file() and subprocess.run([p,'-c','import torch,numpy'],stderr=subprocess.DEVNULL).returncode==0:
-            return p
-    raise RuntimeError('PyTorch missing. Set LE8_TORCH_PYTHON=$FLUX_ENV/bin/python or use --former off explicitly.')
-
 def neural(d,u,designs,o,fit,tmp,meta,tables):
-    py=python_bin()
+    stage=getattr(o,'gpu_stage',None)
+    fold=meta['cohort']+'.%02d'%meta['fold']
+    if not stage:raise RuntimeError("Run prepare_cv_folds before train_transformer")
     ix={k:np.flatnonzero(d.role.eq(k)) for k in ('fit','tune','calibrate','test')}
     y=d.case.to_numpy(float);w=d.w.to_numpy(float)
     opts=dict(epochs=o.epochs,patience=o.patience,batch=o.former_batch,device=o.former_device,
-              seed=o.seed+meta['fold']*217,cores=o.cores,designs=[])
+              seed=o.seed+meta['fold']*217,designs=[])
     use=fit|d.role.eq('tune').to_numpy()
-    with tempfile.TemporaryDirectory(dir=tmp,prefix='fit-') as raw:
-        dst=Path(raw)
-        empty=np.empty((len(d),0),np.float32)
-        lag=d.elapsed.to_numpy() if 'elapsed' in d else np.zeros(len(d))
-        np.savez(dst/'common.npz',**ix,y=np.where(use,y,np.nan),w=np.where(use,w,0),
-            c=zscale(u['c'],fit),g=zscale(u['own'],fit),dt=lag[:,None])
-        for k,a in designs.items():
-            vals=a['tokens'];xx=np.column_stack(vals)
-            widths=[1 if v.ndim==1 else v.shape[1] for v in vals]
-            assert len(widths)==8 and sum(widths)==xx.shape[1]
-            opts['designs'].append(dict(name=k,widths=widths,uniform=a.get('uniform',False),pgs=a.get('pgs',True),permute=a.get('permute',False)))
-            np.savez(dst/(k+'.npz'),x=zscale(xx,fit),img=zscale(a.get('img',empty),fit),
-                     h=zscale(a.get('history',empty),fit),pen=a.get('pen',empty))
-        (dst/'settings.json').write_text(json.dumps(opts))
-        env=dict(os.environ,OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS=str(min(o.cores,6)),OMP_NUM_THREADS=str(min(o.cores,6)))
-        if os.path.abspath(py)==os.path.abspath(sys.executable):
-            from former_net import work
-            work(dst)
-        else:
-            subprocess.run([py,str(Path(__file__).with_name('former_net.py')),str(dst)],env=env,check=True)
-        result={}
-        for r in json.loads((dst/'done.json').read_text()):
-            k=r['model']
-            with np.load(dst/(k+'.out.npz')) as z:
-                c=ix['calibrate'];te=ix['test']
-                b,s=platt(y[c],w[c],z['cal'].astype(float))
-                ok=np.isfinite(b+s) and s>0
-                if not ok:b,s=0.,1.
-                def prob(key):return expit(b+s*np.clip(z[key].astype(float),-25,25))
-                p=result[k]=prob('test')
-                if not np.isfinite(p).all():raise ArithmeticError('Nonfinite risk '+k)
-                record(tables,'training',meta,**r,calibrated=ok,intercept=b,slope=s)
-                for key in z.files:
-                    if not key.startswith('perm_'):continue
-                    label=key[5:]
-                    if label.isdigit():label=SCORES[int(label)]
-                    pq=prob(key)
-                    record(tables,'permutation',meta,model=k,token=label,
-                          auc_loss=auc(y[te],w[te],p)-auc(y[te],w[te],pq),
-                          brier_increase=np.mean(w[te]*((pq-y[te])**2-(p-y[te])**2)))
-        return result
+    dst=Path(stage)/'input'/fold
+    dst.mkdir()
+    save=np.savez_compressed
+    empty=np.empty((len(d),0),np.float32)
+    lag=d.elapsed.to_numpy() if 'elapsed' in d else np.zeros(len(d))
+    save(dst/'common.npz',**ix,y=np.where(use,y,np.nan),w=np.where(use,w,0),
+        c=zscale(u['c'],fit),g=zscale(u['own'],fit),dt=lag[:,None])
+    for k,a in designs.items():
+        vals=a['tokens'];xx=np.column_stack(vals)
+        widths=[1 if v.ndim==1 else v.shape[1] for v in vals]
+        assert len(widths)==8 and sum(widths)==xx.shape[1]
+        opts['designs'].append(dict(name=k,widths=widths,uniform=a.get('uniform',False),pgs=a.get('pgs',True),permute=a.get('permute',False)))
+        save(dst/(k+'.npz'),x=zscale(xx,fit),img=zscale(a.get('img',empty),fit),
+                 h=zscale(a.get('history',empty),fit),pen=a.get('pen',empty))
+    (dst/'settings.json').write_text(json.dumps(opts))
+    np.savez_compressed(Path(stage)/'private'/(fold+'.weights.npz'),w=w)
+    return {}
+
+def evaluate_logits(dst,ix,y,w,meta,tables,designs):
+    logs=json.loads((dst/'done.json').read_text())
+    if [r['model'] for r in logs]!=[v['name'] for v in designs]:
+        raise ValueError('Different model list in returned predictions')
+    result={}
+    for r,design in zip(logs,designs):
+        k=r['model']
+        with np.load(dst/(k+'.out.npz')) as z:
+            c=ix['calibrate'];te=ix['test']
+            if z['cal'].shape!=c.shape or z['test'].shape!=te.shape or not np.isfinite(z['cal']).all():
+                raise ValueError('Invalid calibration or test output '+k)
+            if design['permute'] and not all('perm_'+str(j) in z for j in range(8)):
+                raise ValueError('Missing explanations '+k)
+            b,s=platt(y[c],w[c],z['cal'].astype(float))
+            ok=np.isfinite(b+s) and s>0
+            if not ok:b,s=0.,1.
+            def prob(key):return expit(b+s*np.clip(z[key].astype(float),-25,25))
+            p=result[k]=prob('test')
+            if not np.isfinite(p).all():raise ArithmeticError('Nonfinite risk '+k)
+            record(tables,'training',meta,**r,calibrated=ok,intercept=b,slope=s)
+            for key in z.files:
+                if not key.startswith('perm_'):continue
+                label=key[5:]
+                if label.isdigit():label=SCORES[int(label)]
+                pq=prob(key)
+                if pq.shape!=te.shape or not np.isfinite(pq).all():raise ValueError('Invalid permutation')
+                record(tables,'permutation',meta,model=k,token=label,
+                      auc_loss=auc(y[te],w[te],p)-auc(y[te],w[te],pq),
+                      brier_increase=np.mean(w[te]*((pq-y[te])**2-(p-y[te])**2)))
+    return result
 
 def proxy(d,X,names,im,fit,o,meta,t):
     # No disease labels, censoring variables, outcome scores or test labels enter selection.
@@ -270,44 +266,76 @@ def summary(d,o,t,meta,scores,pairs,strata,weights,g,fold_stats):
         record(t,'matched_ranking',meta,model=key,discordant=len(diff),correct=int((diff>0).sum()),
                tied=int((diff==0).sum()),concordance=float(np.mean((diff>0)+.5*(diff==0))) if len(diff) else np.nan)
 
+def _former_fold(j,o,frame,basic,tmp,meta,ids,X,names,im,hist):
+    start=time.monotonic()
+    d=frame.copy(deep=False)
+    d['role']=roles(ids,j)
+    test=ids==j
+    m=dict(meta,fold=j+1)
+    row=dict(m,n_fit=(d.role=='fit').sum(),n_test=test.sum(),events=d.case[test].sum(),
+             threads=o.cores,device=o.former_device)
+    sizes=d.groupby('role')[['case','control']].sum().min(axis=1)
+    local=defaultdict(list)
+    result=None
+    reason='ok'
+    if min(sizes.get('fit',0)/20,sizes.get('tune',0)/2,sizes.get('calibrate',0)/2)<1 or not test.any():
+        reason='sparse_train_or_calibration'
+    else:
+        try:
+            with threadpool_limits(limits=o.cores):
+                result=onefold(d,basic,o,tmp,local,m,X,names,im,hist)
+                result=(*result,d.w.to_numpy()[test],sizes.get('test',0)>0)
+        except (Unavailable,ValueError) as exc:
+            if not isinstance(exc,Unavailable) and 'Insufficient censoring support' not in str(exc):raise
+            reason=str(exc)
+    row.update(status=reason,seconds=time.monotonic()-start)
+    print('[LE8-Former]',o.endpoint['trait'],meta['cohort'],j+1,'/10',int(test.sum()),
+          'held out',reason,round(row['seconds'],2),'s',flush=True)
+    return j,row,local,result
+
 def rotate(d,basic,o,tmp,t,cohort,X=None,names=None,im=None,hist=None):
     meta=dict(cohort=cohort,years=o.image_years if im is not None else o.horizon)
     ids=partition(d.group,o.seed)
     if pd.Series(ids).groupby(d.group.to_numpy()).nunique().max()!=1:raise ValueError('Family leakage')
+    cols=list(dict.fromkeys(['group','time','case','control','event','competing',
+                             o.endpoint['trait']+'.pgs']+basic+[k+'.pts' for k in SCORES]+[
+        col for col in ('age','sex','elapsed','bmi','nonhdl','sbp','dbp','bb_LDL','hba1c_ngsp') if col in d]))
+    inputs=(d[cols],basic,tmp,meta,ids,X,names,im,hist)
+    parts=run_folds(_former_fold,inputs,o,tmp,o.endpoint['trait']+' former '+cohort,neural=True)
+    from accelerator import stage_cohort
+    return stage_cohort(d,ids,parts,meta,o,t)
+
+def pool(d,o,t,meta,ids,parts):
+    """Same paired prediction and calibration analysis for either execution path."""
     bank={};ref=None;n=len(d);seen=np.zeros(n,int);w=np.zeros(n);gg=np.zeros(n)
     strata=np.full(n,-1);fold_stats=defaultdict(list)
     why='complete'
-    for j in range(10):
-        start=time.monotonic()
-        d['role']=roles(ids,j);test=ids==j
+    for j,row,local,result in parts:
+        t['folds'].append(row)
+        for key,items in local.items():t[key].extend(items)
+        if result is None:
+            why=row['status']
+            continue
+        test=ids==j
         m=dict(meta,fold=j+1)
-        row=dict(m,n_fit=(d.role=='fit').sum(),n_test=test.sum(),events=d.case[test].sum())
-        sizes=d.groupby('role')[['case','control']].sum().min(axis=1)
-        if min(sizes.get('fit',0)/20,sizes.get('tune',0)/2,sizes.get('calibrate',0)/2)<1 or not test.any():
-            why='sparse_train_or_calibration';record(t,'folds',row,status=why);continue
-        try:
-            scores,pairs,st,g=onefold(d,basic,o,tmp,t,m,X,names,im,hist)
-        except (Unavailable,ValueError) as exc:
-            if not isinstance(exc,Unavailable) and 'Insufficient censoring support' not in str(exc):raise
-            why=str(exc);record(t,'folds',row,status=why);continue
+        scores,pairs,st,g,weights,has_both=result
         if ref is None:ref=pairs
         if pairs!=ref:
             if set(ref).symmetric_difference(pairs)-{('T_plus','T_blood','non_YS_control')}:
                 raise ValueError('Contrast design changed across folds')
             ref=[v for v in ref if v in pairs]
-        w[test]=d.w.to_numpy()[test];gg[test]=g;strata[test]=st
+        w[test]=weights;gg[test]=g;strata[test]=st
         for k,p in scores.items():
             if len(p)!=test.sum() or not np.isfinite(p).all():raise ValueError('OOF risk missing')
             bank.setdefault(k,np.full(n,np.nan))[test]=p
         yy=d.case.to_numpy(float)[test]
-        if sizes.get('test',0)>0:
+        if has_both:
             for a,b,tag in pairs:
                 dv=auc(yy,w[test],scores[a])-auc(yy,w[test],scores[b])
                 record(t,'paired_folds',m,model=a,reference=b,gain=dv)
                 fold_stats[(a,b)].append(dv)
         seen[test]+=1
-        record(t,'folds',row,status='ok',seconds=time.monotonic()-start)
-        print('[LE8-Former]',o.endpoint['trait'],cohort,j+1,'/10',int(test.sum()),'held out',round(time.monotonic()-start,2),'s',flush=True)
+    del parts
     ready=(seen==1).all()
     record(t,'coverage',meta,n=n,events=int(d.case.sum()),once=int((seen==1).sum()),
         repeated=int((seen>1).sum()),status=why,unclassified_tail=int((strata<0).sum()))
@@ -325,6 +353,8 @@ def run(d,basic,o,out,tmp,assay):
         for k,v in t.items():
             if v:pd.DataFrame(v).to_csv(out/('former_'+k+'.csv'),index=False)
     status={}
+    from accelerator import begin
+    begin(o,tmp)
     with threadpool_limits(limits=min(o.cores,4)):
         if o.former in ('all','clinical'):
             status['clinical']=rotate(d.copy(),basic,o,tmp,t,'clinical')
@@ -349,6 +379,6 @@ def run(d,basic,o,out,tmp,assay):
                     record(t,'coverage',dict(cohort='blood'),status=status['blood'])
     save()
     print('[LE8-Former] status',status,flush=True)
-    if o.imaging=='required' and status.get('scan')!='complete':
+    if o.imaging=='required' and status.get('scan') not in ('complete','prepared'):
         raise ValueError('Requested imaging validation failed: '+str(status))
     return json.dumps(status)

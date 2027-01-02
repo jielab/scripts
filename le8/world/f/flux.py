@@ -180,8 +180,9 @@ def main():
             raise ValueError('global_batch_size must be divisible by GPUs times per-GPU batch_size')
         cfg['train']['accumulation_steps'] = int(total // micro)
     os.environ['WORKFLOW_CORES'] = str(cfg['resources']['cores'])
-    if int(cfg['resources']['gpus']) > 1 and args.device == 'cpu' and args.stage in ('train','run','demo','ablate'):
-        raise ValueError('--gpus > 1 requires --device gpu or auto for training')
+    if args.stage in ('train','readout','run','demo','ablate'):
+        if args.device=='cpu':raise ValueError('PyTorch training requires CUDA')
+        args.device='gpu'
     machine = args.machine if args.machine != 'auto' else resolve_mode(os.getenv('FLUX_MACHINE', 'auto'))
     # Scheduling is intentionally done before torch imports or cohort reads.
     if args.plan_only or (machine == 'hpc' and not args.worker and not os.getenv('LSB_JOBID')):

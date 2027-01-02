@@ -1,4 +1,4 @@
-"""Invariance of objective predictions to outcome and questionnaire changes on test families."""
+"""Invariance of objective input tensors to outcome and questionnaire changes on test families."""
 from smoke import root,SCORES
 from types import SimpleNamespace
 from collections import defaultdict
@@ -20,11 +20,20 @@ def run():
     for i,k in enumerate(SCORES):d[k+'.pts']=np.clip(60+u[:,i]*13,0,100)
     names=np.array(['met.x'+str(i) for i in range(16)])
     x=np.column_stack([u,r.normal(size=(n,8))]);im=pd.DataFrame(dict(thigh=u[:,1],lv=u[:,7]))
-    opt=SimpleNamespace(seed=122,endpoint=dict(trait='cvd_cad'),cores=1,former_device='cpu',epochs=1,
+    opt=SimpleNamespace(seed=122,endpoint=dict(trait='cvd_cad'),cores=1,former_device='cuda',epochs=1,
                         patience=1,former_batch=1024,screen=10,max_markers=8,inner_folds=3,stack_folds=3)
     def fit(tmp):
-        return onefold(d,['age','sex','tdi'],opt,Path(tmp),defaultdict(list),
-                       dict(cohort='scan',years=5.,fold=1),x,names,im)[0]
+        from accelerator import begin
+        import shutil
+        if hasattr(opt,'gpu_stage'):shutil.rmtree(opt.gpu_stage)
+        begin(opt,Path(tmp))
+        onefold(d,['age','sex','tdi'],opt,Path(tmp),defaultdict(list),
+                       dict(cohort='scan',years=5.,fold=1),x,names,im)
+        tensors={}
+        for path in (opt.gpu_stage/'input'/'scan.01').glob('*.npz'):
+            with np.load(path) as z:
+                tensors[path.stem]=np.column_stack([z[k] for k in z.files]) if path.stem!='common' else z['y']
+        return tensors
     with tempfile.TemporaryDirectory() as tmp,threadpool_limits(limits=1):
         a=fit(tmp);te=d.role.eq('test')
         d.loc[te,'case']=1-d.case[te];d.loc[te,'control']=d.case[te].eq(0)
@@ -35,5 +44,5 @@ def run():
         c=fit(tmp)
         np.testing.assert_allclose(a['T_noBP'],c['T_noBP'],atol=1.e-6)
         assert not np.allclose(a['T_score'],c['T_score'])
-        print('PASS all test predictions independent of test outcomes. T_noBP ignores held-out answers and measured BP.')
+        print('PASS all exported tensors independent of test outcomes. T_noBP ignores held-out answers and measured BP.')
 if __name__=='__main__':run()

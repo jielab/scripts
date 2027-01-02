@@ -80,7 +80,7 @@ def main(base,full=False):
     write_data(base)
     (base/'data/prot.raw.tsv').unlink()
     tasks=json.loads(call("run","--plan-only","--submit","hpc"))
-    assert tasks["jobs"]==list(SPEC) and len(SPEC)==18 and "ldl" not in SPEC
+    assert tasks["traits"]==list(SPEC) and len(SPEC)==18 and "ldl" not in SPEC
     assert tasks["backend"]=="LSF" and tasks["cores"]==24 and tasks["queue"]=="38"
     assert tasks["explain"]=="always" and tasks["biom"]==["met"] and tasks["protein_source"]=="off"
     assert json.loads(call("run","--plan-only","--explain","auto"))["explain"]=="always"
@@ -94,12 +94,12 @@ def main(base,full=False):
     for k,sex in [("ca_breast",1.),("ca_prostate",0.)]:
         assert pd.read_csv(out/"checks"/k/"partitions.csv").female_fraction.eq(sex).all()
     subset=",".join(SPEC) if full else "cvd_cad,edu,height"
-    print(call("run","--traits",subset,*opts),flush=True)
+    print(call("fit_risk_models","--former","off","--traits",subset,*opts),flush=True)
     call("paper","--traits",subset,"--analysis-root",out,"--submit","local","--cores",1)
     p=out/"paper"
     get=lambda k:pd.read_csv(p/(k+".csv"))
     assert set(get('analysis_coverage').platform)=={'met'}
-    assert not list((out/'main').glob('*/prot'))
+    assert not list((out/'fit_risk_models').glob('*/prot'))
     m=get('four_models')
     assert set(m.Y)==set(subset.split(','))
     for _,v in m.groupby('Y'):
