@@ -40,7 +40,34 @@ instructions={
 ('Signatures','The five leading markers in each panel and domain are ordered by outer-fold selection frequency and then absolute mean coefficient including zeros. Inspect sign agreement, missingness and the complete fold weights before interpreting.'),
 ('Scope','Biomarker-derived scores can reflect latent disease, treatment or correlated physiology. AUC gain alone cannot establish behavioural measurement accuracy. Medication and diagnosis history may still inform physiology scoring.'),
 ('Inference','Intervals use common family bootstrap draws. P uses paired bootstrap SD. BH by result table. Sensitivity comparisons share participants.')]}
+instructions['standard']=[('Population','Original nicotine definition. Alcohol dose or status is not needed. All scores on this tab use this common population.')]+instructions['biom'][2:]
+instructions['standard']=[r for r in instructions['standard'] if r[0]!='Replacement']
+instructions['biom'].insert(0,('Population','This is the smaller overlap cohort for alcohol. Even the nicotine bridge in this workbook requires valid alcohol data. See Standard for the full original LE8 population.'))
+for name in ('standard','biom'):
+    instructions[name].extend([
+    ('Probes','Each candidate is a single marker or a prespecified small panel allowed in the fold-wise model of one behaviour. In probes, require estimable and check the frequency of within-panel selection. The five-marker activity probe uses CRP and the separate pa_fixed5 panel uses citrate. All probes are exploratory.'),
+    ('Physical activity','Test individual markers by fitting PA points from one assay, then substituting only PA in the risk model. Also test omission, retention plus a proxy, and refits after removing selected markers. This is a post hoc sensitivity analysis.'),
+    ('Candidate panel','pa_fixed5 is restricted to bb_VITD, met.GlycA, met.Citrate, bb_APOA and bb_GGT if all available. Penalization may select fewer. No new test-set screening.'),
+    ('Clinical sensitivity','The raw contrast additionally adjusts both arms for available baseline BMI, SBP, DBP, non-HDL and HbA1c. Use it to check for residual physiological signal.'),
+    ('Score direction','Positive coefficients predict higher health points. Marker-specific effects are conditional on correlated assays. Fold frequency is descriptive, not independent replication.')])
+
+def validation_book(out,tables_only):
+    guide=[('Cohorts','Clinical includes all eligible subjects. Standard needs eligible blood assays and nicotine-based LE8. Common also requires valid alcohol information. No outcome PGS or disease is used to fit behaviour proxies.'),
+      ('Outer folds','Each family is held out exactly once. Ten fixed groups rotate over fit (7), tune (1), calibration (1), test (1). Scaling and censoring are re-estimated in every fold. Incomplete rotations are flagged, never pooled.'),
+      ('Proxy nesting','Within each fitting split, further split families for stacking. Each training row receives a proxy fitted without its stacking group. Tune the marker screen and elastic net separately within each of those fitting sets. All remaining families receive the mean of the resulting proxy predictions.'),
+      ('Inference','Pooled out-of-fold paired AUC changes use mid-rank ties, IPCW and family-clustered influence functions. Brier gain above zero favours the first model. CI and P condition on trained models and weights. Overlapping training sets prevent interpreting folds as independent studies.'),
+      ('Stability','Compare pooled estimates with the average of fold-specific AUC changes and number of positive folds. BH within each contrasts table. No external validation. Inspect calibration and effective support.'),
+      ('Terms','clinical = M1 to M4. standard = original nicotine panel. common = alternative alcohol panel. See separate fixed-split workbooks for coefficient lists. Fold training, tuning and selection frequency are available as CSV.')]
+    data={}
+    for k in ('cvclinical','cvstandard','cvcommon'):
+        for tab in ('coverage','folds','performance','contrasts','paired','recovery','stability'):
+            f=out/(k+'_'+tab+'.csv')
+            if f.exists():data[f.stem]=pd.read_csv(f)
+    if data and not tables_only:workbook(out/'Validation.xlsx',{'Guide':pd.DataFrame(guide,columns=['Item','Meaning']),**data})
+    return data
+
 def export(out,tables_only=False):
+    validation=validation_book(out,tables_only)
     frames={}
     for prefix in instructions:
         tables={'Guide':pd.DataFrame(instructions[prefix],columns=['Topic','Interpretation'])}
@@ -112,6 +139,7 @@ def export(out,tables_only=False):
             b.set_ylabel('CAD area under the ROC curve');b.margins(y=.33);b.legend(ncols=2,loc='upper center',fontsize=7)
             b.set_title('b    Alcohol definition',loc='left')
             figs.append(save(fig,out,'Fig3_Proxies'))
+        figs.extend(validation_plots(frames,validation,out))
     notes=['# LE8 | Four models, matched tails and blood proxies','See Four.xlsx, Tail.xlsx and Biom.xlsx. All contrasts are paired within their own evaluation samples.']
     for k in ['four_contrasts','biom_contrasts']:
         a=cad(k)
@@ -128,10 +156,78 @@ def export(out,tables_only=False):
         notes.insert(1,'CVD.xlsx and CVD.csv cover the three cardiovascular outcomes. Other traits are sanity checks only. PGS discovery overlap and repeated use of the test data limit interpretation.')
         for r in pd.read_csv(out/'CVD.csv').itertuples():
             if r.Y!='cvd_cad':notes.append(f'{r.outcome}. M3 minus M1 {r.M3_M1_gain:+.4f}. M4 minus M2 {r.M4_M2_gain:+.4f}.')
+    for key in ('standard','biom'):
+        for tab in ('contrasts','replace_one'):
+            a=frames.get(key+'_'+tab,pd.DataFrame())
+            for r in a.itertuples():
+                if r.Y not in ('cvd_cad','cvd_afib','stroke_i') or not r.PGS:continue
+                arm='nicotine' if key=='standard' else 'alcohol'
+                if r.reference!=arm+'_questionnaire' or r.model not in (arm+'_combined','replace_pa',arm+'_without_lipoproteins'):continue
+                notes.append(f'{r.Y} {key} + PGS, {r.model} versus {r.reference}. N={r.N}, ΔAUC {r.gain:+.4f} ({r.lower:+.4f} to {r.upper:+.4f}), q={r.q_across_requested:.3g}.')
+    if validation:
+        for k,a in validation.items():
+            if k.endswith('_coverage'):
+                for r in a.itertuples():
+                    notes.append(f'{r.Y} {r.cohort}. OOF coverage {r.n_once}/{r.n}, {r.completed}/10 completed.')
     notes+=refs
     (out/'Results.md').write_text('\n\n'.join(notes)+'\n')
     s='<meta charset="utf-8"><style>body{max-width:900px;margin:4% auto;font:16px/1.55 sans-serif}img{width:100%}a{color:#13575b}</style><h1>LE8 analyses</h1>'
-    s+=' · '.join('<a href="'+n+'">'+n+'</a>' for n in ['CVD.xlsx','CVD.csv','Four.xlsx','Tail.xlsx','Biom.xlsx','analysis_coverage.csv'] if (out/n).exists())
+    s+=' · '.join('<a href="'+n+'">'+n+'</a>' for n in ['CVD.xlsx','CVD.csv','Validation.xlsx','Standard.xlsx','Four.xlsx','Tail.xlsx','Biom.xlsx','analysis_coverage.csv'] if (out/n).exists())
     s+=''.join('<p>'+escape(t)+'</p>' for t in notes[1:])
     for k in figs:s+=f'<p><a href="{k}.pdf">PDF</a> · <a href="{k}.svg">SVG</a></p><img src="{k}.svg">'
     (out/'index.html').write_text(s)
+
+def validation_plots(frames,cv,out):
+    """In each panel keep standard LE8 and alternate cohort separate."""
+    charts=[]
+    pools=[('standard','Standard LE8'),('biom','Alcohol variant')]
+    labels={'cvd_cad':'CAD','cvd_afib':'AF','stroke_i':'Stroke'}
+    panels=[(k,label) for k,label in pools if k+'_replace_one' in frames]
+    if panels and 'cvd_cad' in set(frames[panels[0][0]+'_replace_one'].Y):
+        fig,axes=plt.subplots(1,len(panels),figsize=(7.9,3.65),layout='constrained',squeeze=False)
+        for i,(prefix,lab) in enumerate(panels):
+            ax=axes[0,i]
+            vals=frames[prefix+'_replace_one'];y=vals[vals.Y.eq('cvd_cad')&vals.PGS.eq(True)]
+            rec=frames[prefix+'_recovery'];rec=rec[rec.Y.eq('cvd_cad')&rec.panel.eq('combined')]
+            y=y.merge(rec[['domain','R2']],on='domain').reset_index(drop=True)
+            x=np.arange(len(y))
+            colors=[C[j] for j in range(len(y))]
+            ax.bar(x,y.gain*1000,color=colors,width=.62)
+            for j,r in y.iterrows():
+                if np.isfinite(r.lower+r.upper):
+                    ax.plot([j,j],[r.lower*1000,r.upper*1000],color='black',lw=1)
+                ax.scatter(j,r.gain*1000,c='white',s=19,edgecolor='black',lw=.8,zorder=3)
+            ax.set_xticks(x,[{'pa':'Activity','smoke':'Nicotine'}.get(k,k.capitalize())+'\n'+f'{100*v:.1f}%' for k,v in zip(y.domain,y.R2)])
+            ax.axhline(0,c='black',lw=.5)
+            ax.set_title('ab'[i]+'    '+lab,loc='left')
+            ax.set_xlabel('Replaced input and its held-out R²')
+            ax.set_ylabel('CAD AUC change × 1,000 (with PGS)')
+            if len(y) and 'N' in y:
+                ax.text(.98,.96,'n = '+format(int(y.N.iloc[0]),','),ha='right',va='top',transform=ax.transAxes)
+            ax.margins(y=.23)
+        charts.append(save(fig,out,'Fig4_Behaviours'))
+    rows=[];names=[]
+    for key,label,target in [('cvclinical','Score','M4'),('cvstandard','Nicotine','nicotine_combined'),
+                              ('cvcommon','Alcohol','alcohol_combined')]:
+        d=cv.get(key+'_paired')
+        if d is None:continue
+        for trait,t in labels.items():
+            ref='M2' if key=='cvclinical' else target.replace('combined','questionnaire')
+            mode='clinical' if key=='cvclinical' else 'with_PGS'
+            h=d[(d.Y==trait)&(d.model==target)&(d.reference==ref)&(d['mode']==mode)]
+            if h.fold.nunique()!=10:continue
+            rows.append(h.sort_values('fold').gain.values*1000)
+            names.append(t+' · '+label)
+    if rows:
+        z=np.vstack(rows)
+        fig,ax=plt.subplots(figsize=(8,1.22+.38*len(z)),layout='constrained')
+        vmax=max(1,np.max(abs(z)))
+        pal=LinearSegmentedColormap.from_list('gain',['#ed9e79','#fafaf7','#61c3b1'])
+        ax.imshow(z,aspect='auto',vmin=-vmax,vmax=vmax,cmap=pal)
+        ax.set_yticks(range(len(names)),names)
+        ax.set_xticks(range(10),np.arange(1,11))
+        ax.set_xlabel('Held-out family fold')
+        ax.set_title('Change in AUC × 1,000 with PGS',loc='left')
+        for (i,j),v in np.ndenumerate(z):ax.text(j,i,f'{v:+.1f}',ha='center',va='center',fontsize=7)
+        charts.append(save(fig,out,'Fig5_FoldStability'))
+    return charts

@@ -63,7 +63,10 @@ def export(out,tables_only):
     results={}
     for key in ('four_models','four_contrasts','four_blocks','interaction_screen','cvd_BP_cells','cvd_BP_scale',
                 'tail_matches','tail_ranking','tail_contrasts','tail_budget','tail_followup','tail_followup_penalty',
-                'tail_followup_budget','biom_status','biom_inputs','biom_recovery','biom_contrasts','biom_replace_one','biom_signature'):
+                'tail_followup_budget','biom_status','biom_inputs','biom_recovery','biom_contrasts','biom_replace_one','biom_signature','biom_selection','biom_pa',
+                'standard_status','standard_contrasts','standard_recovery','standard_replace_one','standard_signature',
+                'standard_pa','standard_probes','biom_probes','cvclinical_contrasts','cvstandard_contrasts','cvcommon_contrasts',
+                'cvclinical_coverage','cvstandard_coverage','cvcommon_coverage'):
         a=read(key)
         if a.empty:continue
         if key=='interaction_screen':a=a[a.term.isin(['bp*G','bp*G[joint]','bmi*G','hba1c*G','smoke*G[joint]'])]
@@ -74,6 +77,9 @@ def export(out,tables_only):
         if len(a):results[key]=a
     if not results:return
     guide=[
+      ('Cohorts','standard includes all eligible nicotine-based participants with blood assays. biom and cvcommon also require a known alcohol score. Compare arms within a single cohort. No proteomic input is required.'),
+      ('Predictions','cvclinical, cvstandard and cvcommon rotate held-out families ten times. Other tables use the original fixed split. Conditional inference in both designs. The two estimates are correlated.'),
+      ('PA probes','Exploratory activity assays, single markers, omission, add-back, raw physiological adjustment and removal of vitamin D or inflammatory markers. Read risk and behavioural recovery separately.'),
       ('Population','CAD, atrial fibrillation and ischaemic stroke. All other traits are checks only. See analysis_coverage.csv before interpreting absent results.'),
       ('Score','Only M1 to M4 are primary designs. Compare M3 to M1 and M4 to M2. Sequential changes in four_blocks are order-dependent secondary contrasts.'),
       ('BP and genetics','Exploratory after the previous YGB screen. Stratify by BP points and disease PGS quintiles derived in training. Blood pressure points above 50 and the lowest PGS quintile form the reference cell.'),
@@ -97,9 +103,14 @@ def export(out,tables_only):
             for f in ('gain','lower','upper'):rec[k+'_'+r+'_'+f]=a.get(f)
         a=get('tail_matches',scope='masked',rule='Any_of_3',percentile=95)
         for f in ('pairs','flag_only','reference_only','RR','risk_difference','highlight'):rec['masked_'+f]=a.get(f)
-        for tag in ('alcohol','nicotine'):
+        for cohort,name,tag in [('standard','standard','nicotine'),('biom','common','alcohol'),('biom','common_nicotine','nicotine')]:
+            rec[name+'_test_n']=get(cohort+'_status').get('n_test')
             for g in (True,False):
-                row=get('biom_contrasts',model=tag+'_combined',reference=tag+'_questionnaire',PGS=g)
-                for col in ('gain','lower','upper'):rec[tag+('_PGS_' if g else '_noPGS_')+col]=row.get(col)
+                row=get(cohort+'_contrasts',model=tag+'_combined',reference=tag+'_questionnaire',PGS=g)
+                for col in ('gain','lower','upper','q_across_requested'):rec[name+('_PGS_' if g else '_noPGS_')+col]=row.get(col)
+        for prefix,tag in [('cvstandard','nicotine'),('cvcommon','alcohol')]:
+            for target in (tag+'_combined','replace_pa'):
+                row=get(prefix+'_contrasts',model=target,reference=tag+'_questionnaire',mode='with_PGS')
+                for col in ('gain','q_across_requested','positive_folds'):rec[prefix+'_'+target+'_'+col]=row.get(col)
         if rec['M1'] is not None:summary.append(rec)
     if summary:pd.DataFrame(summary).to_csv(out/'CVD.csv',index=False)

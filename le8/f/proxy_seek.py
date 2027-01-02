@@ -21,6 +21,10 @@ def eligibility(name,layer):
     if re.search(r'(^|[. _:-])(date|plate|well|centre|center|visit|batch|phase|qc|assessed|flag|category|sex|age|outcome|status|incident|eid|case|death|target|pgs|pts|time|t2e|followup|missing|disease|event|sample|index|repeat|id)([. _:-]|$)|_i[1-9]|below_lod|interval_uncertain|^p\d+|^bb_u(acr|alb|cre|k$|na$)',v):
         return 'metadata_repeat_or_urine'
     s=re.sub('^(bb_|bc_|met[._])','',v)
+    # Ratios and repeated chemistry equivalents encode overlapping clinical inputs.
+    # Preserve the amino acids Gln, Gly, glycoprotein acetyls (GlycA) and fatty acids.
+    if re.search(r'(^|2|[._ ])(glu|glc|glucose|total_c|non_hdl_c|clinical_ldl_c|hba1c)(2|$|[. ])',s):
+        return 'direct_overlap_or_ratio'
     if (re.search(r'hba1|glycat|glucos|glucose|^glc($|[._])|^glu($|[._])|non.?hdl|^blood.?pressure|^body.?mass|alcohol|nicotin|smok|diet|sleep|physical.activity|(^|_)(t2dm|cvd|icd|chd|srd|cad|ygt)(_|$)',s)
         or re.match(r'^(tc|chol|cholesterol|total.?c|total.?cholesterol|hdl|ldl|hdl.?c|ldl.?c|bmi|sbp|dbp|bp|hba|hba1c)([._ -]?i0)?$',s)):
         return 'direct_overlap'
@@ -85,6 +89,7 @@ def questionnaire(d):
         current=d.alcohol_now.eq(1).to_numpy()
         al[known&~current]=100
         al[~known]=np.nan
+        al[known&current]=np.nan
         if 'alcohol_dose' in d:
             dose=d.alcohol_dose.to_numpy()
             ix=current&known
@@ -141,9 +146,9 @@ def candidate(q,p,j,mask,limit,cap):
         results.append((av,k,b[order],mu[k],sd[k]))
     return results
 
-def as_vector(model,p,j):
+def as_vector(model,p,j,n_domains=len(DOMAINS)):
     av,k,b,m,s=model
-    v=np.zeros(1+2*p+len(DOMAINS))
+    v=np.zeros(1+2*p+n_domains)
     v[0]=av;v[1+2*p+j]=-1
     if len(k):
         v[1+k]=b/s;v[1+p+k]=-m*b/s
@@ -155,7 +160,7 @@ def apply(x,t,model):
     z=x[np.ix_(t,k)]
     return np.clip(av+np.nan_to_num((z-m)/s)@b,0,100)
 
-def proxy_seek(x,Y,group,fit,names,o):
+def proxy_seek(x,Y,group,fit,names,o,domains=DOMAINS,panels=None,record_qc=True):
     """Group-split outer OOF, three inner folds, fixed average on unseen families."""
     p=len(names)
     # The grouping hash is independent of questionnaire, outcome and biomarker values.
@@ -167,24 +172,25 @@ def proxy_seek(x,Y,group,fit,names,o):
             idx=np.flatnonzero(fit&(outer==a)&(inner==b))
             if len(idx)<5:raise ValueError('Too few proxy training families per fold')
             g[a,b]=gram(x,Y,idx)
-    is_met=np.array([s.startswith('met.') for s in names])
-    lip=np.array([bool(re.search(r'LDL|HDL|VLDL|IDL|Apo[AB]|cholest|^bb_TG$|^met\.(TG|remnant|total.?c)',s,re.I)) for s in names])
-    panels=dict(combined=np.ones(p,bool),routine=~is_met,nmr_only=is_met,without_lipoproteins=~lip)
+    if panels is None:panels=panel_masks(names)
+    if Y.shape[1]!=len(domains) or not np.isfinite(Y[fit]).all():raise ValueError('Invalid proxy targets')
     scores={k:np.zeros_like(Y,float) for k in panels};coeff=[];tuning=[];coverage=[]
     for a in range(o.outer_folds):
         pieces=[sum(g[h,b] for h in range(o.outer_folds) if h!=a) for b in range(o.inner_folds)]
         tr=sum(pieces);hold=np.flatnonzero(fit&(outer==a));other=np.flatnonzero(~fit)
         mu,sd,ok=standard(tr,p)
-        coverage.extend(dict(fold=a+1,marker=k,passed=ok[i],measured=tr[0,1+p+i]/tr[0,0]) for i,k in enumerate(names))
+        if record_qc:coverage.extend(dict(fold=a+1,marker=k,passed=ok[i],measured=tr[0,1+p+i]/tr[0,0]) for i,k in enumerate(names))
         for tag,mask in panels.items():
-            for j,key in enumerate(DOMAINS):
+            for j,key in enumerate(domains):
+                if targeted(tag) and key!=targeted(tag):continue
                 loss=np.zeros(len(GRID))
                 for r,val in enumerate(pieces):
                     # Inner validation labels are used for the loss only, never the screen.
                     ms=candidate(tr-val,p,j,mask,o.screen,o.max_markers)
                     for i,model in enumerate(ms):
-                        v=as_vector(model,p,j)
+                        v=as_vector(model,p,j,len(domains))
                         loss[i]+=v@val@v
+                if not np.isfinite(loss).all():raise ArithmeticError('invalid proxy loss')
                 best=int(np.argmin(loss))
                 result=candidate(tr,p,j,mask,o.screen,o.max_markers)[best]
                 av,ix,b,center,scale=result
@@ -198,14 +204,15 @@ def proxy_seek(x,Y,group,fit,names,o):
                 scores[tag][other,j]+=apply(x,other,result)/o.outer_folds
     return scores,pd.DataFrame(coeff),pd.DataFrame(tuning),pd.DataFrame(coverage)
 
-def diagnostics(d,Y,est,u):
+def diagnostics(d,Y,est,u,domains=DOMAINS):
     tr=d.role.eq('fit').to_numpy();te=d.role.eq('test').to_numpy()
     B=np.column_stack([np.ones(len(d)),u['c'],curve(u['x'][:,4:])])
     group=d.group.to_numpy()[te]
     base=B@np.linalg.lstsq(B[tr],Y[tr],rcond=1e-8)[0]
     out=[];matrix=[]
     for tag,E in est.items():
-        for j,k in enumerate(DOMAINS):
+        for j,k in enumerate(domains):
+            if targeted(tag) and k!=targeted(tag):continue
             z=E[te,j];y=Y[te,j]
             err=(y-z)**2;null=(y-Y[tr,j].mean())**2
             A=np.column_stack([B,E[:,j]])
@@ -217,95 +224,267 @@ def diagnostics(d,Y,est,u):
                         MAE=abs(y-z).mean(),spearman=spearmanr(z,y).statistic if min(z.std(),y.std())>0 else np.nan,
                         conditional_R2=1-loss1.mean()/loss0.mean() if loss0.mean()>0 else np.nan,
                         partial_loss_gain=gain,se=se,p=p))
-            for i,actual in enumerate(DOMAINS):
+            for i,actual in enumerate(domains):
                 w=Y[te,i]
                 matrix.append(dict(panel=tag,domain=k,target=actual,
                                 r=np.corrcoef(w,z)[0,1] if min(w.std(),z.std())>1e-10 else np.nan))
     return out,matrix
 
-def run(d,u,o,out,tmp):
-    def state(status,**info):
-        pd.DataFrame([dict(status=status,n_clinical=len(d),**info)]).to_csv(out/'biom_status.csv',index=False)
-        return status
-    assayed=measured(d,o.data,tmp,out)
-    if assayed is None:return state('missing_bbc_or_met')
-    good,X,names=assayed
-    Y=questionnaire(d)
-    keep=good&np.isfinite(Y).all(axis=1)
-    sub=d.loc[keep].reset_index(drop=True)
-    audit=dict(n_assayed=int(good.sum()),n_common=int(keep.sum()),missing_alcohol=int((~np.isfinite(Y[:,3])).sum()))
-    fit=sub.role.eq('fit').to_numpy();test=sub.role.eq('test').to_numpy()
-    counts=sub.groupby('role')[['case','control']].sum().min(axis=1)
-    if fit.sum()<max(200,20*o.outer_folds*o.inner_folds) or any(counts.get(k,0)<v for k,v in
-                  [('test',10),('fit',40),('tune',10),('calibrate',10)]):
-        return state('sparse_or_missing_targets',**audit)
-    local={k:u[k][keep] for k in ['c','own','x']}
-    Y=Y[keep];X=X[keep];del assayed
-    print('proxy_seek',o.endpoint['trait'],X.shape,'nested family folds',o.outer_folds,o.inner_folds,flush=True)
+PA_ANCHORS=('bb_VITD','met.GlycA','met.Citrate','bb_APOA','bb_GGT')
+# Hypothesis-generating probes fixed from the earlier YGB run. Do not call these external validation.
+CANDIDATES={
+    'sleep':('met.LA.pct','met.GlycA','bb_CYS','bb_IGF1','bb_ALP'),
+    'diet':('met.Omega_3.pct','bb_CRE','met.SFA.pct','met.DHA.pct','bb_TES'),
+    'pa':('bb_VITD','met.GlycA','bb_APOA','bb_CRP','bb_GGT'),
+    'alcohol':('met.Citrate','bb_UA','met.LA2PC','met.S_HDL_PL','met.M_HDL_CE'),
+    'smoke':('met.Citrate','bc_MSCV','bc_WBC','met.Omega_3.pct','bc_LYMPH')}
+def targeted(tag):
+    if tag.startswith('pa_'):return 'pa'
+    if tag.startswith('probe_'):return tag.split('_')[1]
+    return None
+
+def panel_masks(names,focus=False,small=False):
+    n=np.asarray(names)
+    met=np.array([s.startswith('met.') for s in n])
+    lip=np.array([bool(re.search(r'LDL|HDL|VLDL|IDL|Apo[AB]|cholest|^bb_(TG|LPA)$|remnant|total_(TG|C|CE|FC|L|P)|TG2|2TG',s,re.I)) for s in n])
+    base=dict(combined=np.ones(len(n),bool),routine=~met,nmr_only=met,without_lipoproteins=~lip)
+    if focus:
+        # Post hoc probes motivated by the previous CAD run. No labels from new test folds.
+        found=np.isin(n,PA_ANCHORS)
+        if found.sum()==len(PA_ANCHORS):base['pa_fixed5']=found
+        if (n=='bb_VITD').any():base['pa_no_VITD']=n!='bb_VITD'
+        if not small:
+            for target,items in CANDIDATES.items():
+                if np.isin(n,items).sum()==len(items):base['probe_'+target+'_five']=np.isin(n,items)
+                for marker in items:
+                    if target=='pa' and marker in PA_ANCHORS:continue
+                    if marker in n:base['probe_'+target+'_'+marker]=(n==marker)
+            if np.isin(n,['bb_VITD','met.GlycA']).sum()==2:
+                base['probe_pa_two']=np.isin(n,['bb_VITD','met.GlycA'])
+            for marker in PA_ANCHORS:
+                if marker in n:base['pa_only_'+marker]=n==marker
+            if np.isin(n,['met.GlycA','bb_CRP']).any():
+                base['pa_no_inflammation']=~np.isin(n,['met.GlycA','bb_CRP'])
+            base['pa_no_both']=~np.isin(n,['met.GlycA','bb_CRP','bb_VITD'])
+    return {k:v for k,v in base.items() if v.any()}
+
+def supported(d):
+    counts=d.groupby('role')[['case','control']].sum().min(axis=1)
+    return all(counts.get(k,0)>=v for k,v in [('test',10),('fit',40),('tune',10),('calibrate',10)])
+
+def domains_for(cohort):
+    return SETS['nicotine'] if cohort=='standard' else DOMAINS
+
+def write_tables(out,prefix,items):
+    for name,v in items.items():
+        t=v if isinstance(v,pd.DataFrame) else pd.DataFrame(v)
+        if not t.empty:t.to_csv(out/(prefix+'_'+name+'.csv'),index=False)
+
+def signatures(b,folds):
+    if b.empty:return {}
+    stable=b.groupby(['panel','domain','marker']).coefficient.agg(
+        folds='size',mean_when_selected='mean',positive=lambda z:(z>0).sum()).reset_index()
+    stable['frequency']=stable.folds/folds
+    stable['mean_including_zero']=stable.mean_when_selected*stable.frequency
+    stable['direction_agreement']=np.maximum(stable.positive,stable.folds-stable.positive)/stable.folds
+    top=stable.assign(strength=stable.mean_including_zero.abs()).sort_values(
+        ['panel','domain','frequency','strength','marker'],ascending=[True,True,False,False,True])
+    top['rank']=top.groupby(['panel','domain']).cumcount()+1
+    return dict(weights=b,stability=stable,signature=top[top['rank']<=5])
+
+def clinical(d,names,y,horizon):
+    """Relearn all scaling and IPCW on each cohort's own fitting families."""
+    from metrics import censoring,standardize
+    fit=d.role.eq('fit').to_numpy()
+    c=standardize(d[names].to_numpy(float),fit)
+    own=standardize(d[[y+'.pgs']].to_numpy(float),fit)[:,0]
+    c=np.column_stack([c,np.maximum(c[:,0],0),c[:,0]**2,c[:,0]*c[:,1]])
+    d['w']=censoring(d,horizon)
+    x=1-d[[k+'.pts' for k in SCORES]].to_numpy(float)/100
+    return dict(c=c,x=x,own=own,basic_names=names)
+
+def assay_arms(d,u,Y,est,domains,version,genetic,extended=False,cv=False):
+    """Frozen model pairs. No endpoint information is used in marker learning.
+    Assessment of an added proxy retains the original answer, conditional on other terms.
+    """
+    js=[domains.index(k) for k in SETS[version]]
+    keys=SETS[version]+SCORES[4:]
+    obs=1-Y[:,js]/100
+    profile=np.column_stack([obs,u['x'][:,4:]])
+    base=version+'_questionnaire'
+    covnames=list(u['basic_names'])+['age_above_mean','age_squared','age*sex']
+    g=u['own'] if genetic else None
+    mask=d.role.eq('test').to_numpy()
+    scores={};pairs=[];terms=[];fits=[]
+    def assess(key,z,cols,extra=None):
+        matrix,labels=features(u['c'],z,cols,g,True,covnames)
+        if extra:
+            matrix=np.column_stack([matrix,*extra.values()])
+            labels.extend(extra)
+        pr,meta,params=fit_risk(d,matrix)
+        fits.append(dict(arm=key,**meta))
+        scores[key]=pr[mask]
+        if not cv:
+            terms.extend(dict(arm=key,term=t,center=m,sd=s,coefficient=b,**meta)
+                    for t,m,s,b in zip(labels,*params))
+    assess(base,profile,keys)
+    full=version+'_combined'
+    assess('physiology',profile[:,4:],keys[4:])
+    for tag,A in est.items():
+        if targeted(tag):continue
+        if cv and tag=='nmr_only':continue
+        arm=version+'_'+tag
+        assess(arm,np.column_stack([1-A[:,js]/100,profile[:,4:]]),keys)
+        pairs.append((arm,base,'joint'))
+        if tag!='combined':pairs.append((full,arm,'assay'))
+    pairs.append((full,'physiology','assay'))
+    # Essential subgroup and one-at-a-time contrasts.
+    proxy=1-est['combined'][:,js]/100
+    for j,k in enumerate(keys[:4]):
+        arm='replace_'+k
+        z=profile.copy();z[:,j]=proxy[:,j]
+        assess(arm,z,keys)
+        pairs.append((arm,base,'one'))
+    if extended:
+        # Separate the predictive contribution of measured PA from that of the assay.
+        j=keys.index('pa')
+        assess('omit_pa',np.delete(profile,j,axis=1),[k for k in keys if k!='pa'])
+        pairs.extend([(base,'omit_pa','PA'),('replace_pa','omit_pa','PA')])
+        assess('retain_and_add_pa',profile,keys,{'added_pa_proxy':proxy[:,j]})
+        pairs.extend([('retain_and_add_pa',base,'PA'),('retain_and_add_pa','replace_pa','PA')])
+        for tag,A in est.items():
+            if tag.startswith('probe_') or tag.startswith('pa_only_'):
+                key=targeted(tag)
+                if key not in keys[:4]:continue
+                ix=keys.index(key)
+                z=profile.copy();z[:,ix]=1-A[:,js[ix]]/100
+                arm='replace_'+tag
+                assess(arm,z,keys)
+                pairs.append((arm,base,'probes'))
+                continue
+            if tag in ('combined','nmr_only') or (cv and tag=='routine' and not genetic):continue
+            arm='replace_pa_'+tag
+            z=profile.copy();z[:,j]=1-A[:,js[j]]/100
+            assess(arm,z,keys)
+            pairs.extend([(arm,base,'PA'),('replace_pa',arm,'PA')])
+        if not cv:
+            from predict import raw_fields
+            raw=raw_fields(d,d.role.eq('fit').to_numpy(),['bmi','sbp','dbp','nonhdl','hba1c_ngsp'])
+            if raw:
+                z=profile.copy();z[:,j]=proxy[:,j]
+                assess('raw_questionnaire',profile,keys,raw)
+                assess('raw_replace_pa',z,keys,raw)
+                pairs.append(('raw_replace_pa','raw_questionnaire','PA'))
+    return scores,pairs,terms,fits
+
+def holdout(d,u,X,Y,names,o,out,cohort,focus):
+    from time import perf_counter
+    start=perf_counter()
+    prefix='standard' if cohort=='standard' else 'biom'
+    fit=d.role.eq('fit').to_numpy();test=d.role.eq('test').to_numpy()
+    domains=domains_for(cohort)
+    panels=panel_masks(names,focus=focus)
     with threadpool_limits(limits=min(6,o.cores)):
-        est,b,t,cov=proxy_seek(X,Y,sub.group,fit,names,o)
-        del X
-        if len(b):
-            b.to_csv(out/'biom_weights.csv',index=False)
-            stable=b.groupby(['panel','domain','marker']).coefficient.agg(
-                folds='size',mean_when_selected='mean',positive=lambda z:(z>0).sum()).reset_index()
-            stable['frequency']=stable.folds/o.outer_folds
-            stable['mean_including_zero']=stable.mean_when_selected*stable.frequency
-            stable['direction_agreement']=np.maximum(stable.positive,stable.folds-stable.positive)/stable.folds
-            stable.to_csv(out/'biom_stability.csv',index=False)
-            top=stable.assign(strength=stable.mean_including_zero.abs()).sort_values(
-                ['panel','domain','frequency','strength','marker'],ascending=[True,True,False,False,True])
-            top['rank']=top.groupby(['panel','domain']).cumcount()+1
-            top[top['rank']<=5].to_csv(out/'biom_signature.csv',index=False)
-        t.to_csv(out/'biom_tuning.csv',index=False)
-        cov.to_csv(out/'biom_qc.csv',index=False)
-        recovery,specific=diagnostics(sub,Y,est,local)
-        pd.DataFrame(recovery).to_csv(out/'biom_recovery.csv',index=False)
-        pd.DataFrame(specific).to_csv(out/'biom_specificity.csv',index=False)
-        # Inference is conditional on fitted transformations. Each arm is refit and
-        # calibrated on the same overlap cohort, including questionnaire comparators.
-        perf=[];comp=[];coefs=[];single=[]
-        bio=local['x'][:,4:]
-        controls=local['c'];cn=list(u['basic_names'])+['age_above_mean','age_squared','age*sex']
+        est,b,t,cov=proxy_seek(X,Y,d.group,fit,names,o,domains,panels)
+        tables=signatures(b,o.outer_folds)
+        recovery,specific=diagnostics(d,Y,est,u,domains)
+        tables.update(tuning=t,qc=cov,recovery=recovery,specificity=specific)
+        seek_seconds=perf_counter()-start
+        perf=[];comp=[];single=[];coefs=[];pa=[];fitted=[];probes=[]
         for genetic in (False,True):
-            g=local['own'] if genetic else None
-            scores={};pairs=[]
-            def assess(key,x,domains):
-                matrix,terms=features(controls,x,domains,g,True,cn)
-                prob,meta,params=fit_risk(sub,matrix)
-                scores[key]=prob[test]
-                coefs.extend(dict(PGS=genetic,arm=key,term=term,center=mu,sd=sd,coefficient=b,**meta)
-                        for term,mu,sd,b in zip(terms,*params))
-            assess('physiology',bio,SCORES[4:])
-            for version,keys in SETS.items():
-                js=[DOMAINS.index(k) for k in keys]
-                for tag,A in [('questionnaire',Y),*est.items()]:
-                    arm=version+'_'+tag
-                    z=np.column_stack([1-A[:,js]/100,bio])
-                    assess(arm,z,keys+SCORES[4:])
-                ref=version+'_questionnaire';new=version+'_combined'
-                pairs.extend([(new,ref),(new,'physiology'),(new,version+'_routine'),(new,version+'_nmr_only'),
-                              (version+'_without_lipoproteins',ref)])
-            # Compare the proposed alcohol proxy design against standard questionnaire LE8 too.
-            pairs.extend([('alcohol_combined','nicotine_questionnaire'),
-                          ('alcohol_questionnaire','nicotine_questionnaire')])
-            # Change one input per ablation. Keep sampling, outcome modelling and
-            # all remaining questionnaire answers fixed. These are secondary tests.
-            keys=SETS['alcohol']
-            js=[DOMAINS.index(k) for k in keys]
-            single_pairs=[]
-            for j,k in enumerate(keys):
-                arm='replace_'+k
-                q=Y[:,js].copy()
-                q[:,j]=est['combined'][:,js[j]]
-                assess(arm,np.column_stack([1-q/100,bio]),keys+SCORES[4:])
-                single_pairs.append((arm,'alcohol_questionnaire'))
-            rows,tests=paired(sub.loc[test],scores,pairs+single_pairs,o.bootstrap,o.seed)
-            single.extend(dict(PGS=genetic,domain=r['model'][8:],**r) for r in tests if r['model'].startswith('replace_'))
-            tests=[r for r in tests if not r['model'].startswith('replace_')]
+            version='nicotine' if cohort=='standard' else 'alcohol'
+            scores,pairs,terms,fits=assay_arms(d,u,Y,est,domains,version,genetic,focus)
+            if cohort=='common':
+                # Matched nicotine comparison on the alcohol-eligible sample. Keep names distinct.
+                extra,extra_pairs,t2,f2=assay_arms(d,u,Y,est,domains,'nicotine',genetic)
+                use={k for k in extra if k.startswith('nicotine_')}
+                scores.update({k:extra[k] for k in use})
+                terms+=[v for v in t2 if v['arm'] in use]
+                fits+=f2
+                pairs+=[r for r in extra_pairs if r[2]!='one']
+                pairs.extend([('alcohol_combined','nicotine_questionnaire','bridge'),
+                              ('alcohol_questionnaire','nicotine_questionnaire','bridge')])
+            rows,tests=paired(d.loc[test],scores,[(a,b) for a,b,_ in pairs],o.bootstrap,o.seed)
             perf.extend(dict(PGS=genetic,**r) for r in rows)
-            comp.extend(dict(PGS=genetic,**r) for r in tests)
-        for name,rows in [('performance',perf),('contrasts',comp),('replace_one',single),('coefficients',coefs)]:
-            pd.DataFrame(rows).to_csv(out/('biom_'+name+'.csv'),index=False)
-    return state('ok' if t[t.panel=='combined'].markers.gt(0).all() else 'partial_constant_proxies',
-                 **audit,n_test=int(test.sum()),test_cases=int(sub.loc[test,'case'].sum()))
+            coefs.extend(dict(PGS=genetic,**r) for r in terms)
+            fitted.extend(dict(PGS=genetic,**r) for r in fits)
+            for (_,_,kind),r in zip(pairs,tests):
+                row=dict(PGS=genetic,contrast_type=kind,**r)
+                if kind=='one':single.append(dict(domain=r['model'][8:],**row))
+                elif kind=='probes':
+                    tag=r['model'][8:]
+                    keys=np.asarray(names)[panels[tag]]
+                    perfrow=next(f for f in recovery if f['panel']==tag)
+                    actual=t[t.panel.eq(tag)]
+                    valid=len(actual)==o.outer_folds and actual.markers.gt(0).all()
+                    # A constant reconstruction is equivalent to omitting this item.
+                    # Retain negative results and flag unestimable probes separately.
+                    if not valid:
+                        for field in ('gain','lower','upper','p','loss_reduction'):
+                            row[field]=np.nan
+                    probes.append(dict(domain=targeted(tag),candidate='|'.join(keys),n_candidate=len(keys),
+                        nonempty_folds=int(actual.markers.gt(0).sum()),folds=len(actual),
+                        proxy_R2=perfrow['R2'],conditional_R2=perfrow['conditional_R2'],
+                        estimable=bool(valid),**row))
+                elif kind=='PA':pa.append(row)
+                else:comp.append(row)
+        tables.update(performance=perf,contrasts=comp,replace_one=single,coefficients=coefs,pa=pa,probes=probes,
+            runtime=[dict(n=len(d),n_fit=int(fit.sum()),n_test=int(test.sum()),n_features=len(names),
+                outer=o.outer_folds,inner=o.inner_folds,outer_proxy_fits=len(t),grid_points=len(GRID),
+                risk_fits=len(fitted),calibration_fallbacks=sum(v['calibration']=='identity_fallback' for v in fitted),
+                seek_seconds=seek_seconds,total_seconds=perf_counter()-start)])
+        write_tables(out,prefix,tables)
+    return 'ok' if t[t.panel=='combined'].markers.gt(0).all() else 'partial_constant_proxies'
+
+def run(d,u,o,out,tmp):
+    """Alcohol dose is required only for the alcohol study, never for standard LE8."""
+    from cvd import CVD
+    from validation import run as validate
+    y=o.endpoint['trait']
+    focus=y in CVD
+    raw=measured(d,o.data,tmp,out)
+    if raw is None:
+        write_tables(out,'biom',dict(status=[dict(status='missing_bbc_or_met',n_clinical=len(d))]))
+        return 'missing_bbc_or_met'
+    good,X,names=raw
+    del raw
+    answers=questionnaire(d)
+    reason=np.full(len(d),'dose_or_status_unknown',dtype=object)
+    reason[np.isfinite(answers[:,3])]='observed'
+    if 'alcohol_now' in d:
+        reason[d.alcohol_now.eq(1).to_numpy()&~np.isfinite(answers[:,3])]='current_unknown_dose'
+        reason[d.alcohol_missing.eq(1).to_numpy()]='unknown_status'
+    selection=[]
+    for g in np.unique(reason):
+        h=(reason==g)&good
+        if h.any():
+            q=d.loc[h]
+            selection.append(dict(dose_status=g,n=len(q),test=q.role.eq('test').sum(),cases=q.case.sum(),
+                mean_age=q.age.mean(),female=q.sex.eq(0).mean(),LE8_mean=100*(1-u['x'][h].mean()),
+                crude_case_fraction=q.case.mean()))
+    write_tables(out,'biom',dict(selection=selection))
+    result={}
+    for cohort,prefix in [('standard','standard'),('common','biom')]:
+        # Standard includes sleep, diet, PA and smoking, without requiring drinking.
+        js=[DOMAINS.index(k) for k in domains_for(cohort)]
+        keep=good&np.isfinite(answers[:,js]).all(1)
+        sub=d.loc[keep].reset_index(drop=True)
+        fit=sub.role.eq('fit').to_numpy();test=sub.role.eq('test').to_numpy()
+        row=dict(cohort=cohort,n_clinical=len(d),n_assayed=int(good.sum()),n_common=len(sub),
+                 missing_alcohol=int((~np.isfinite(answers[:,3])).sum()),n_test=int(test.sum()),
+                 test_cases=int(sub.loc[test,'case'].sum()),cv='not_requested')
+        enough=fit.sum()>=max(200,20*o.outer_folds*o.inner_folds)
+        row['status']='sparse_or_missing_targets'
+        if enough and supported(sub):
+            target=answers[keep][:,js]
+            Z=X[keep]
+            print('proxy_seek',y,cohort,Z.shape,'family folds',o.outer_folds,o.inner_folds,flush=True)
+            v=clinical(sub,u['basic_names'],y,o.horizon)
+            row['status']=holdout(sub,v,Z,target,names,o,out,cohort,focus)
+            if o.cv_folds and focus:
+                row['cv']=validate(sub,u['basic_names'],o,out,cohort,Z,target,names)
+            del Z,v
+        result[cohort]=row['status']
+        write_tables(out,prefix,dict(status=[row]))
+    print('[proxy status]',result,flush=True)
+    return 'ok' if all(v=='ok' for v in result.values()) else 'partial_'+','.join(k for k,v in result.items() if v!='ok')

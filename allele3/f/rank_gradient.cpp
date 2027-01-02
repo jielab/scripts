@@ -335,6 +335,7 @@ void process(Design method,vector<Row>& rows,ofstream&out,string co){
     }
 }
 #include "allele3_context.hpp"
+#ifndef ALLELE3_READER_ONLY
 int main(int argc,char**argv)try{
     if(argc==5&&string(argv[1])=="--index")return ctx::build_index(argv[2],argv[3],argv[4]);
     check(argc==8||argc==9,"Expected chrom, gn, aou, atlas, BED, target, work");chr=argv[1];
@@ -390,3 +391,5 @@ int main(int argc,char**argv)try{
     q.close();dated.close();out.close();check(bool(q)&&bool(dated)&&bool(out),"Cannot finish chromosome outputs");
     return 0;
 }catch(exception&e){cerr<<chr<<": "<<e.what()<<'\n';return 2;}
+
+#endif

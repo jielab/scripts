@@ -98,7 +98,7 @@ def regions(a,tmp):
                 out[c].write(f'{l}\t{r}\t{i}\n')
                 counts[c+':'+str(i)]+=1
         root=Path(os.getenv('ALLELE_HERV_SCAN_STORE',a.root/'2.herv_scan'))
-        candidates=[os.getenv('ALLELE_HERV_REFERENCE_BED'),root/'reference_herv.bed',root/'data/reference_herv.bed']
+        candidates=[os.getenv('ALLELE_HERV_REFERENCE_BED'),root/'reference_herv.bed',root/'data/reference_herv.bed',root/'qc/archive/reference_herv.bed']
         bed=next((Path(p) for p in candidates if p and Path(p).is_file()),None)
         rpt=bed or Path(os.getenv('ALLELE_ERV_JOINED',''))
         tracks['ERV']='unavailable'
@@ -427,6 +427,8 @@ def history(a,data,dest,info):
     if not dual.empty:
         prefix,people,ages,anc,modern=sample_data()
         relevant=anc&(ages<=10000)&np.array([s['formal'] for s in people])
+        if getattr(a,'three',False):
+            relevant=relevant|modern
         with am.open_pgen_with_pvar(prefix+'.pgen',am.panel_pvar(prefix),len(people)) as reader:
             for key,b in dual.sort_values('idx').groupby(['chrom','pos'],sort=False):
                 calls=np.array([am.read_counted_dosage(reader,dict(status='assayed_pass',mode='pgen_allele',pvar_index=int(i),allele_idx=1),
@@ -476,6 +478,19 @@ def history(a,data,dest,info):
     for k in ['early','oldest']:
         masks[k+'_shotgun']=masks[k]&(tech=='shotgun_label')
         masks[k+'_capture']=masks[k]&(tech=='capture_label')
+    core=getattr(a,'three',False)
+    # Common region × source strata for fixed composition of the ancient sample.
+    fixed=[]
+    if core:
+        for region in regions:
+            for label in ('shotgun_label','capture_label'):
+                ix=(reg==region)&(tech==label)
+                common=min(int((ix&masks[k]).sum()) for k in ('early','middle','recent'))
+                if common<20:continue
+                tag='cell'+str(len(fixed))
+                fixed.append((tag,common,region,label))
+                for k in ('early','middle','recent'):masks[tag+'_'+k]=ix&masks[k]
+        if fixed:tab([dict(tag=t,mass=w,region=r,technology=j) for t,w,r,j in fixed],dest/'H1_Strata.tsv')
     status=[dict(scope=k,n=int(m.sum()),regions=len(set(reg[m]))) for k,m in masks.items()]
     tab(status,dest/'HistoryStatus.tsv')
     # Hard calls are from an imputed panel. No sampled allele is identified as a direct DNA read.
@@ -505,6 +520,36 @@ def history(a,data,dest,info):
     d['pooled_pct']=100*d.AF;d['NFE_pct']=100*d.NFE_AF;d['EUR_pct']=100*d.EUR_AF
     endpoints=['pooled_pct','NFE_pct','EUR_pct','oldest_support','early_support','oldest_two_sources','early_two_sources','oldest_pct','early_pct',
                'recent_pct','modern_pct','early_minus_modern_pp','dip_1pp','peak_1pp']
+    if core:
+        # A three-ancient-period minimum is distinct from a return to modern frequency.
+        # Lock both the endpoint and trough dates. No minimum selected across periods.
+        for name,start,low,end in [('return_modern','early','recent','modern'),
+                                    ('return_middle','early','middle','modern'),
+                                    ('return_deep','oldest','middle','modern')]:
+            ok=np.logical_and.reduce([d[k+'_called']>=max(30,.95*masks[k].sum()) for k in (start,low,end)])
+            magnitude=np.minimum(d[start+'_pct'],d[end+'_pct'])-d[low+'_pct']
+            d[name+'_pp']=magnitude.where(ok)
+            for floor in (1,2,5):
+                metric=name+'_'+str(floor)+'pp'
+                d[metric]=np.where(ok,(magnitude>floor).astype(float),np.nan)
+                endpoints.append(metric)
+        d['joint_ancient']=d[['oldest_support','early_support','oldest_two_sources','early_two_sources']].min(axis=1,skipna=False)
+        endpoints.append('joint_ancient')
+        western=np.minimum(d.NFE_pct,d.EUR_pct)
+        common=d.both_Western_ranks & western.notna()
+        for k in ('early','recent'):
+            common&=d[k+'_called']>=max(30,.95*masks[k].sum())
+        d['return_NFE_EUR_1pp']=np.where(common,(np.minimum(d.early_pct,western)-d.recent_pct>1).astype(float),np.nan)
+        endpoints.append('return_NFE_EUR_1pp')
+        if fixed:
+            support=np.logical_and.reduce([d[t+'_'+k+'_called']>=.95*masks[t+'_'+k].sum()
+                        for k in ('early','middle','recent') for t,_,_,_ in fixed])
+            for k in ('early','middle','recent'):
+                d[k+'_fixed_pct']=sum(w*d[t+'_'+k+'_pct'] for t,w,_,_ in fixed)/sum(w for _,w,_,_ in fixed)
+            dip=np.minimum(d.early_fixed_pct,d.recent_fixed_pct)-d.middle_fixed_pct
+            d['dip_fixed_1pp']=np.where(support,(dip>1).astype(float),np.nan)
+            endpoints.append('dip_fixed_1pp')
+            d=d.drop(columns=[c for c in d if c.startswith('cell')])
     later=d[d['rank']>=2].copy()
     table=later.groupby(['k','rank','support','band'],observed=True)[endpoints].agg(['count','mean'])
     table.columns=['_'.join(c) for c in table.columns];tab(table.reset_index(),dest/'AncientSupport.tsv')

@@ -110,7 +110,7 @@ def main(base,full=False):
     assert len(get('four_contrasts'))==len(m)
     assert set(get('biom_status').Y)==set(m.Y)-{'edu','height'}
     assert set(get('biom_status').status)=={'ok'}
-    assert len(get('biom_recovery'))==20*get('biom_status').shape[0]
+    assert len(get('biom_recovery').query("panel in ['routine','nmr_only','combined','without_lipoproteins']"))==20*get('biom_status').shape[0]
     assert get('biom_performance').groupby('Y').N.nunique().eq(1).all()
     assert set(get("biom_signature").domain)=={'diet','sleep','pa','alcohol','smoke'}
     assert not get('biom_weights').marker.str.contains('^bb_(?:HBA1C|TC|LDL)$').any()

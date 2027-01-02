@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The default study and report are independent of the previous rank-first pipeline.
+entry_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+case ${1:-} in
+    ''|-h|--help|help) exec bash "$entry_dir/f/three.sh" run --help ;;
+    run|archive|paper|check) exec bash "$entry_dir/f/three.sh" "$@" ;;
+    --plan-only) exec bash "$entry_dir/f/three.sh" run "$@" ;;
+    legacy) shift ;;
+esac
 
 # Keep project submissions on the same queue unless the user overrides it.
 export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"

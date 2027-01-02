@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
+if [[ ${1:-} == catalogues ]]; then
+    exec bash "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/f/three.sh" "$@"
+fi
+
 # Public help returns before runtime setup, input access or job submission.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case "${1:-}" in
@@ -11,6 +16,7 @@ Usage:
   ./3.allele3_scan.sh run|MODULE [options]
 
 Modules:
+  catalogues                       Validate gnomAD and All of Us summary inputs.
   run                              Three scans, then HERV highlights; requires completed HERV cohort.
   scan | merge | verify            Process or validate one selected source.
   highlights                       Compute HERV enrichment from completed scans; report with allele3.paper.sh.

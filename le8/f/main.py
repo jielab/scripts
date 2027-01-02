@@ -31,7 +31,9 @@ def options():
         default=Path(os.getenv("DIR_YGB", WORK / "phe/ygb")),
         help="phenotype root containing Rdata/",
     )
-    p.add_argument("--outer-folds",type=int,default=5)
+    p.add_argument("--outer-folds",type=int,default=10)
+    p.add_argument("--cv-folds",type=int,choices=(0,10),default=10,help="rotating CVD outcome folds, 0 disables")
+    p.add_argument("--stack-folds",type=int,default=3,help="cross-fitting inside outcome training families")
     p.add_argument("--inner-folds",type=int,default=3)
     p.add_argument("--screen",type=int,default=120)
     p.add_argument("--max-markers",type=int,default=20)
@@ -108,12 +110,12 @@ def options():
     # Old CLI invocations should receive the same unconditional behavior.
     if o.explain == "auto":
         o.explain = "always"
-    if not (2<=o.outer_folds<=20 and 2<=o.inner_folds<=10 and 1<=o.max_markers<=o.screen):
+    if not (2<=o.stack_folds<=10 and 2<=o.outer_folds<=20 and 2<=o.inner_folds<=10 and 1<=o.max_markers<=o.screen):
         p.error('Invalid nested CV configuration')
     if 'prot' not in o.biom or o.explain=='off':
         if o.protein_scores is not None:p.error("External protein scores require --biom prot,met --explain always")
         o.protein_source="off"
-    o.assay_policy = "four_tail_seek_5"
+    o.assay_policy = "cvd_nested_10_2"
     o.genes = o.genes or o.Y
     if set(o.genes)!=set(o.Y):
         p.error("--pgs, if supplied, must name exactly the selected outcomes. Each analysis uses only its own score.")
@@ -186,6 +188,10 @@ def analyze(o, y, out, tmp):
         if y in cvd.CVD:
             tails.follow_up(d,u,pred,offset,o,out)
             cvd.bp_scale(d,u,out)
+            if o.cv_folds:
+                import validation
+                info['clinical_validation']=validation.run(d,u['basic_names'],o,out)
+
         info['tail']='complete'
         if o.seek!='off':
             import proxy_seek
@@ -305,7 +311,7 @@ def aggregate(o, out):
             raise ValueError(f"Re-run {y} with explicit per-trait PGS files before aggregation")
         if r["options"].get("assay_policy") != o.assay_policy:
             raise ValueError(f"{y} uses an earlier analysis policy. Re-run selected traits with this version.")
-        keys += ["pathways","cojo_root","protein_scores","protein_source","seek","outer_folds","inner_folds","max_markers","screen"]
+        keys += ["pathways","cojo_root","protein_scores","protein_source","seek","outer_folds","inner_folds","max_markers","screen","cv_folds","stack_folds"]
         signature = [r["code_sha256"],r["packages"]] + [r["options"][k] for k in keys]
         if sources and signature != previous:
             raise ValueError("Heterogeneous runs. Aggregate compatible traits separately")
@@ -354,9 +360,14 @@ def aggregate(o, out):
     pd.DataFrame(audit).to_csv(out/"analysis_coverage.csv",index=False)
     for f, a in files.items():
         b = pd.concat(a, ignore_index=True)
-        if f.startswith(("proxy_","flux_","stress_","course_","biom_","four_")) and "p" in b:
+        if f.startswith(("cvclinical_","cvstandard_","cvcommon_")) and f.endswith("_contrasts.csv"):
+            from metrics import bh
+            b['q_across_requested']=bh(pd.to_numeric(b.p,errors="coerce").fillna(1))
+        if f.startswith(("standard_","proxy_","flux_","stress_","course_","biom_","four_")) and "p" in b:
             from metrics import bh
             b["q_across_requested"]=bh(pd.to_numeric(b.p,errors="coerce").fillna(1))
+            if f in ("standard_probes.csv","biom_probes.csv") and "estimable" in b:
+                b.loc[~b.estimable.astype(str).str.lower().eq("true"),"q_across_requested"]=float("nan")
         if f=="course_ablation.csv" and "attenuation_p" in b:
             k=b["analysis"].eq("condition_on_values") | b.omit.ne("none")
             b.loc[k,"attenuation_q"]=bh(pd.to_numeric(b.loc[k,"attenuation_p"],errors="coerce").fillna(1))

@@ -27,7 +27,9 @@ LE8 | Four models, tails and objective proxies | YGB GRCh38
   --dir-pgs DIR                    GWAS common root [DIR_GWAS/main/common]
   --pgs-format csx|top|cojo        Read Y/pgs/METHOD/Y.METHOD.pgs[.gz] [csx]
   --seek on|off|required           Behaviour mapping with bbc.raw or all and met.raw [on]
-  --outer-folds N --inner-folds N  Family folds for proxy discovery [5 by 3]
+  --outer-folds N --inner-folds N  Family folds for held-out proxy discovery [10 by 3]
+  --cv-folds 10|0                  Ten rotating CVD outcome test folds [10], disable with 0
+  --stack-folds N                  Proxy cross-fitting inside each clinical fit [3]
   --screen N --max-markers N       Per domain preselection and final cap [120,20]
   M1 mean + C                       M2 mean + C + disease PGS
   M3 nonlinear profile + C          M4 nonlinear profile + C + disease PGS
@@ -55,7 +57,7 @@ LE8 | Four models, tails and objective proxies | YGB GRCh38
   --queue NAME --cores N           LSF queue [38] and CPU budget [24]
   Tail audit is automatic for incident endpoints, all 8 scores and fit-only tails.
   Three CVD outcomes lead. Other traits are checks only.
-  Reports: paper/CVD.xlsx, CVD.csv, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
+  Reports: paper/CVD.xlsx, CVD.csv, Validation.xlsx, Standard.xlsx, Four.xlsx, Tail.xlsx, Biom.xlsx, index.html and CSV tables.
   Matched peers are unrelated clinical matches, not biological twins.
   --tables-only                    Paper mode only. Skip paper/ figures and XLSX
   --plan-only                      Print requested jobs without reading inputs

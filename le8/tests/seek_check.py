@@ -3,9 +3,11 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 from smoke import split_groups
-from proxy_seek import eligibility, proxy_seek,DOMAINS,questionnaire
+from proxy_seek import panel_masks, eligibility, proxy_seek,DOMAINS,questionnaire
 
 def test():
+    mask=panel_masks(['bb_LPA','bb_TG','met.Total_P','met.GlycA','bb_VITD'])['without_lipoproteins']
+    assert mask.tolist()==[False,False,False,True,True]
     rng=np.random.default_rng(173)
     n=1800
     x=rng.normal(size=(n,27))

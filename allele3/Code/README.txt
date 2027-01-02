@@ -1,3 +1,6 @@
+Archived figures only. This folder reads the original December Source_Data.
+For the three hypothesis analysis, use ../allele3.paper.sh run and ../USAGE.md.
+
 Multiallelic spectra and predicted effects across 10,000 years of human evolution
 Analysis and figure reproduction   |   29 December 2026
 

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
+if [[ ${1:-} == scores ]]; then
+    exec bash "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/f/three.sh" "$@"
+fi
+
 # Public help returns before runtime setup, input access or job submission.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case "${1:-}" in
@@ -11,6 +16,7 @@ Usage:
   ./4.avi_scan.sh run|MODULE [options]
 
 Modules:
+  scores                           Export per-base AVI at --targets FILE (chrom, pos TSV).
   run | scan                       Scan VCFs into AVI windows and hotspots.
   merge | plan                     Merge completed shards or inspect the plan.
 

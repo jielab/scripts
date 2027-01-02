@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+export ALLELE_JOB_QUEUE="${ALLELE_JOB_QUEUE:-38}"
+if [[ ${1:-} == stability ]]; then
+    exec bash "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/f/three.sh" "$@"
+fi
+
 # Public help returns before runtime setup, input access or job submission.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case "${1:-}" in
@@ -11,6 +16,7 @@ Usage:
   ./2.herv_scan.sh run|MODULE [options]
 
 Modules:
+  stability                        Create GRCh38 HERV retention groups after callability QC.
   run | cohort                     Run the configured HERV cohort study.
   plan | sample | summarize        Plan, process one sample, or summarize.
   export                           Export completed samples as chr*.tsv.gz.

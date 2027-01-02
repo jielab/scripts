@@ -76,9 +76,12 @@ struct Strat{Cnt f[5],tr[4];};
 struct Context{
     map<Key,Acc> ans;
     unordered_map<U,Strat> site;
+    // 7 = high retention, 8 = reduced retention, both passing the same callability criteria.
+    unordered_map<U,array<Cnt,2>> stability;
+    unordered_map<U,array<Cnt,2>> any_erv;
     unordered_map<U,array<Cnt,3>> balance[2];
     unordered_map<U,array<Cnt,2>> choice;
-    vector<pair<int,int>> bed[7];size_t cursor[7]={};
+    vector<pair<int,int>> bed[9];size_t cursor[9]={};
     vector<Marker> targets;size_t mk=0;int tile=-1;
     int zone=0;bool erv=false,ibd[2]={};ofstream panel,os;
     Context(string dir,string jobs):panel(dir+"/history.tsv"),os(dir+"/context.tsv"){
@@ -87,8 +90,8 @@ struct Context{
         if(jobs.empty())return;
         ifstream reg(jobs+"/"+chr+".reg");int a,b,k;
         while(reg>>a>>b>>k){
-            check(a>=0&&a<b&&k>=1&&k<=6,"Bad region");bed[k].push_back({a,b});
-            if(k<=4)erv=true;else ibd[k-5]=true;
+            check(a>=0&&a<b&&k>=1&&k<=8,"Bad region");bed[k].push_back({a,b});
+            if(k<=4)erv=true;else if(k<=6)ibd[k-5]=true;
         }
         for(auto&v:bed)sort(v.begin(),v.end());
         ifstream h(jobs+"/"+chr+".hq");Marker t;
@@ -115,6 +118,16 @@ struct Context{
             }
         }
         site.clear();
+        auto compare=[&](auto& cells,string label){
+            for(auto &kv:cells){
+                auto &l=kv.second[1], &r=kv.second[0];
+                if(l.n&&r.n)for(int m=0;m<6;++m)
+                    ans[{"herv",label,occ[m]}].record(l,r,m,min(l.n,r.n));
+            }
+            cells.clear();
+        };
+        compare(stability,"reduced_vs_high_retention");
+        compare(any_erv,"any_ERV_vs_outside");
         for(int i=0;i<2;++i){
             for(auto&kv:balance[i]){
                 auto&b=kv.second;
@@ -163,6 +176,13 @@ struct Context{
         int b=g.a[0].b;U chem=tri*4+b;
         auto band=[](double v){return int(ceil(-2*log2(v)));};
         U key=(chem*32+band(g.a[0].af))*32+band(a.a[0].af);
+#ifdef ALLELE3_READER_ONLY
+        if(erv&&f>=0){
+            any_erv[key][f>0].add(outcome);
+            bool stable=hit(p,7), reduced=hit(p,8);
+            if(f>0 && stable!=reduced)stability[5*key+f][reduced].add(outcome);
+        }
+#endif
         if(erv||ibd[0]||ibd[1]){
             auto&d=site[key];if(erv&&f>=0)d.f[f].add(outcome);
             if(ibd[0])d.tr[h].add(outcome);
@@ -174,7 +194,7 @@ struct Context{
         }
         if(g.k==2&&a.k==2&&same==1){
             int o=g.a[1].b,u=6-g.ref-b-o;double l=s.ph[o],r=s.ph[u],q=s.ph[b];
-            if(l==r||abs(q-l)==abs(q-r))return;
+            if(!isfinite(l)||!isfinite(r)||!isfinite(q)||l==r||abs(q-l)==abs(q-r))return;
             int high=l>r?o:u;double heavy=max(l,r),light=min(l,r);
             if(heavy>=60||light<0)return;
             U k=(((key*4+high)*128+int(2*heavy))*128+int(2*light));
