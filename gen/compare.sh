@@ -7,6 +7,7 @@ case ${1:-} in
 Compare two GRCh38 PLINK 2 datasets by chromosome. Inputs are read-only.
 
 Usage:
+  ./compare.sh [--chr autosome,X,XY] [options]   (default module: impute)
   ./compare.sh impute|phase|pfile|sites [options]
 
 Modules:
@@ -18,6 +19,7 @@ Modules:
 Options:
   --chr LIST                 Default autosome,X,XY. X is non-PAR, XY is PAR1+PAR2.
   --dir-a DIR --dir-b DIR    Candidate and reference. Tables use new and lift for A and B.
+  --workers N                Processes per chromosome [HPC 16, local/phase 1].
   --memory-gb N --block-size N  LSF memory per chromosome [24 GiB] and sites per read [32].
   --dir-out DIR              Analysis root [ANALYSIS_ROOT/gen/compare/MODULE].
   --submit local|hpc         Run locally or submit one job per chromosome to LSF.
@@ -37,15 +39,17 @@ Main results:
 
 Examples:
   cd /work/sph-huangj/scripts/gen
-  ./compare.sh impute --chr autosome,X,XY --submit hpc --queue 38 --strict
   ./compare.sh phase --chr 22 --submit local
   G=/work/sph-huangj/data/gen/ygb/38
   ./compare.sh sites --dir-a "$G/hap.1" --dir-b "$G/hap.2" --chr autosome,X,XY,Y,MT \
     --qc-b /work/sph-huangj/analysis/gen/phase.2 --ids rs429358,rs7412
-  ./compare.sh pfile --chr 22 --dir-a "$G/imp.2" --dir-b "$G/imp.LIFT" \
-    --dir-out /work/sph-huangj/analysis/gen/compare/chr22 --plan-only
+  ./compare.sh impute --chr autosome,X,XY \
+    --dir-a /work/sph-huangj/data/gen/ygb/38/imp \
+    --dir-b /work/sph-huangj/data/gen/ygb/38/imp.LIFT \
+    --submit hpc --queue 38 --workers 16 --strict
 HELP
         exit 0 ;;
+    --*) set -- impute "$@"; mode=impute ;;
     phase|impute|pfile|sites) mode=$1 ;;
     *) echo 'Expected impute, phase, pfile or sites. See ./compare.sh -h.' >&2; exit 2 ;;
 esac

@@ -44,23 +44,23 @@ def read(root, name):
         return list(r)
 
 
-def ibd(root, plan, rows):
+def ibd(root, ready, rows):
     totals = defaultdict(Counter)
     seen = set()
     for row in rows:
         c = row["chr"]
         path = root / "raw" / row["file"]
         require(
-            c in plan["chroms"] and path.is_file() and (root / "jobs" / f"chr{c}.complete").is_file(),
+            c in ready["chroms"] and path.is_file() and (root / "jobs" / f"chr{c}.complete").is_file(),
             f"Incomplete {path}",
         )
         require(path.name not in seen, f"Duplicate {path.name}")
         seen.add(path.name)
-        require(row["mask_mode"] == plan["mask_mode"], f"Different mask profile in {path.name}")
+        require(row["mask_mode"] == ready["mask_mode"], f"Different mask profile in {path.name}")
         ref = next(
             (
                 x
-                for x in sorted(plan["refs"], key=len, reverse=True)
+                for x in sorted(ready["refs"], key=len, reverse=True)
                 if path.name.startswith("chr" + c + "." + x + ".")
             ),
             None,
@@ -70,14 +70,14 @@ def ibd(root, plan, rows):
         require(0 <= passed <= n, f"Invalid segment counts {path.name}")
         totals[c, ref].update(native=n, passed=passed)
     out = []
-    for c in plan["chroms"]:
+    for c in ready["chroms"]:
         q = json.loads((root / "qc" / f"chr{c}.prepare.json").read_text())
         actual = {r["file"] for r in rows if r["chr"] == c}
         manifest = json.loads((root / "work" / f"chr{c}" / "merge" / "published.json").read_text())
         require(
             actual == set(manifest["files"]) and q["n"] == manifest["n"], f"Incomplete inventory chr{c}"
         )
-        for r in plan["refs"]:
+        for r in ready["refs"]:
             require((c, r) in totals, f"Missing chr{c} {r}")
             out.append(
                 dict(
@@ -89,7 +89,7 @@ def ibd(root, plan, rows):
                     **totals[c, r],
                 )
             )
-    h = f"<p>LOD ≥ {plan['lod']} and length ≥ {plan['min_length']:,} bp. A participant may contribute multiple segments and a segment can match several references.</p>"
+    h = f"<p>LOD ≥ {ready['lod']} and length ≥ {ready['min_length']:,} bp. A participant may contribute multiple segments and a segment can match several references.</p>"
     h += table(
         out,
         [
@@ -105,18 +105,20 @@ def ibd(root, plan, rows):
     return h, out
 
 
-def phy(root, plan, rows):
+def phy(root, ready, rows):
     counts = Counter(r["status"] for r in rows)
     require(not counts["failed"], f"Failed tree workers in {root}")
     complete = {(r["row"], r["method"]) for r in rows if r["status"] == "ok"}
-    for l in plan["leads"]:
-        d = root / "loci" / l["unit"]
+    units = {r["unit"]: r["row"] for r in rows if r["unit"]}
+    require(len(units) == ready["n_leads"], f"Incomplete locus summary in {root}")
+    for unit, row in units.items():
+        d = root / "loci" / unit
         require((d / "done.json").is_file(), f"Incomplete {d}")
         result = json.loads((d / "result.json").read_text())
         if result["status"] == "ok":
-            for m in plan["methods"]:
+            for m in ready["methods"]:
                 require(
-                    (str(l["row"]), m) in complete and (d / m / "tree.nwk").is_file(),
+                    (row, m) in complete and (d / m / "tree.nwk").is_file(),
                     f"Missing tree in {d}",
                 )
     h = f"<p>Fitted {counts['ok']} trees and skipped {counts['skipped']} records. Modern tip counts exclude archaic references. The TSV includes all records.</p>"
@@ -168,23 +170,21 @@ def main():
             if mode == "ibdmix":
                 require(not a.dir_ibdmix or len(targets) == 1, "Use --dir-ibdmix with one --target")
                 root = a.dir_ibdmix or Path(os.environ["GU_REF_ROOT"]) / t / "38/ibdmix"
-                ready = json.loads((root / "READY.json").read_text())
-                require((ready["target"], ready["grch"]) == (t, "38"), f"Unexpected cohort or build: {root}")
-                for rel, stamp in ready["files"].items():
-                    st = (root / rel).stat()
-                    require([st.st_size, st.st_mtime_ns] == stamp, f"Changed {root / rel}")
             else:
                 root = a.dir_phyml or base / "phyml/38" / t / name
-            plan = json.loads((root / "plan.json").read_text())
+            ready = json.loads((root / "READY.json").read_text())
+            for rel, stamp in ready["files"].items():
+                st = (root / rel).stat()
+                require([st.st_size, st.st_mtime_ns] == stamp, f"Changed {root / rel}")
             require(
-                (plan["mode"], plan["target"], plan["grch"]) == (mode, t, "38"),
+                (ready["mode"], ready["target"], ready["grch"]) == (mode, t, "38"),
                 f"Wrong target, module or build: {root}",
             )
             if mode == "phyml" and a.loci:
-                require(Path(plan["loci"]).name == name, f"COJO mismatch in {root}")
+                require(Path(ready["loci"]).name == name, f"COJO mismatch in {root}")
             rows = read(root, "summary.tsv")
             require(rows, f"Empty summary: {root}")
-            body, data = (ibd if mode == "ibdmix" else phy)(root, plan, rows)
+            body, data = (ibd if mode == "ibdmix" else phy)(root, ready, rows)
             filename = f"{tag}.{mode}.{t}.tsv"
             tables[filename] = data
             label = "IBDmix" if mode == "ibdmix" else "Local COJO trees"

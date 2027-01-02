@@ -4,6 +4,10 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack
 import gzip
+import io
+import multiprocessing as mp
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import itertools
 import json
@@ -65,6 +69,7 @@ def options(mode):
     p.add_argument("--memory-gb",type=int,default=24,help="RAM per chromosome job in GiB")
     p.add_argument("--hours",type=int,default=168,help="LSF wall time in hours")
     p.add_argument("--wait",choices=["TRUE","FALSE"],type=str.upper,default="FALSE",help="wait for LSF completion")
+    p.add_argument("--workers",type=int,help="processes per chromosome (16 HPC, 1 local or phase)")
     p.add_argument("--block-size",type=int,default=32,help="matched markers per PGEN block")
     p.add_argument("--allow-swap",action="store_true",help="also recode unique REF/ALT swaps at nonpalindromic SNVs")
     p.add_argument("--strict",action="store_true",help="fail on absent chromosome filesets instead of reporting skips")
@@ -73,7 +78,11 @@ def options(mode):
     g.add_argument("--summary-only",action="store_true",help="verify and summarize existing chromosome results")
     g.add_argument("--plan-only",action="store_true",help="check filenames, write job scripts, do not submit")
     a=p.parse_args(sys.argv[2:])
-    if min(a.memory_gb,a.hours,a.block_size)<1 or not re.fullmatch(r'[a-zA-Z0-9_.-]+',a.queue):
+    if a.workers is None:
+        a.workers=1 if mode=="phase" or a.submit=="local" else 16
+    if mode=="phase" and a.workers!=1:
+        p.error("Phase transitions require --workers 1")
+    if min(a.workers,a.memory_gb,a.hours,a.block_size)<1 or not re.fullmatch(r'[a-zA-Z0-9_.-]+',a.queue):
         p.error("Invalid resource settings")
     return a
 
@@ -282,6 +291,43 @@ def table(path,rows):
             write(out,*(row.get(k) for k in names))
 
 
+def init_reader(calculate,sources,shared,index):
+    # Fork shares immutable PVAR metadata. Each child opens independent PGEN
+    # handles and owns one disjoint slice of the sample counters.
+    global _calculate,_readers,_samples
+    with index.get_lock():
+        slot=index.value
+        index.value+=1
+    _calculate=calculate
+    _readers=[pg.PgenReader(path,pvar=pv,sample_subset=sub) for path,pv,sub in sources]
+    _samples={key:matrix[slot] for key,matrix in shared.items()}
+
+
+def run_block(batch):
+    return _calculate(batch,_readers,_samples)
+
+
+def parallel_blocks(batches,workers,calculate,sources,per):
+    ctx=mp.get_context("fork")
+    shared={}
+    for key,arr in per.items():
+        buf=ctx.RawArray("b",workers*arr.nbytes)
+        shared[key]=np.frombuffer(buf,dtype=arr.dtype).reshape(workers,-1)
+    # Bound lookahead even for millions of sites. Only metadata and compact
+    # results cross the pipe. Consume in chromosome order for reproducibility.
+    with ProcessPoolExecutor(workers,mp_context=ctx,initializer=init_reader,
+                             initargs=(calculate,sources,shared,ctx.Value("i",0))) as pool:
+        pending=deque()
+        for batch in batches:
+            pending.append(pool.submit(run_block,batch))
+            if len(pending)>=workers*3:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+    for key,arr in per.items():
+        np.sum(shared[key],axis=0,out=arr)
+
+
 def process(spec, dest):
     ch,mode=spec["chrom"],spec["mode"]
     phase=mode=="phase"
@@ -314,10 +360,12 @@ def process(spec, dest):
     stream=match(x.with_suffix(".pvar"),y.with_suffix(".pvar"),ch,spec["allow_swap"],q)
     with ExitStack() as stack:
         readers=[]
+        sources=[]
         for prefix,sub,count in [(x,newsub,n),(y,liftsub,m)]:
             pv=stack.enter_context(pg.PvarReader(os.fsencode(prefix.with_suffix(".pvar")),omit_chrom=True,omit_pos=True))
             p=stack.enter_context(pg.PgenReader(os.fsencode(prefix.with_suffix(".pgen")),pvar=pv,sample_subset=sub))
             require(p.get_raw_sample_ct()==count and p.get_variant_ct()==pv.get_variant_ct(),f"PGEN dimensions disagree with PSAM or PVAR at {prefix}")
+            sources.append((os.fsencode(prefix.with_suffix(".pgen")),pv,sub))
             readers.append(p)
         if phase:
             q["new_has_phase"]=int(readers[0].hardcall_phase_present())
@@ -327,9 +375,18 @@ def process(spec, dest):
               "lift_maf","gt_pairs","gt_concordance","nonref_pairs","nonref_concordance",
               *(("phased_hets","transitions","switches","switch_discordance") if phase else
                 ("ds_pairs","ds_mae","ds_rmse","ds_r","ds_r2")))
-        for batch in blocks(stream,spec["block_size"]):
+        def calculate(batch,readers,sample_totals):
+            nonlocal prior
+            out=io.StringIO()
+            results=[]
             xa,xb=read_block(readers[0],np.array([r[3] for r in batch],np.uint32),ns,phase)
             ya,yb=read_block(readers[1],np.array([r[4] for r in batch],np.uint32),ns,phase)
+            # Accumulate hardcall masks in cache-friendly byte counters; update
+            # the large int64 sample vectors just once per block.
+            gt_counts=np.zeros((4,ns),dtype=np.uint8 if len(batch)<256 else np.int64)
+            # Compute validity once per block, independent of allele orientation.
+            valid_a=(xb>=0)&(xb<=2) if not phase else None
+            valid_b=(yb>=0)&(yb<=2) if not phase and order is None else None
             for j,(pos,ref,alt,ix,iy,flip,id1,id2,single) in enumerate(batch):
                 u,a=xa[j],xb[j]
                 v,b=(ya[j],yb[j]) if order is None else (ya[j,order],yb[j,order])
@@ -372,8 +429,8 @@ def process(spec, dest):
                 else:
                     # Read actual PGEN dosage, including valid DS with missing GT.
                     # Integer hardcalls are PGEN's fallback when no DS override is stored.
-                    aa=(a>=0)&(a<=2)
-                    bb=(b>=0)&(b<=2)
+                    aa=valid_a[j]
+                    bb=valid_b[j] if valid_b is not None else (b>=0)&(b<=2)
                     called=aa & bb
                     count=int(np.count_nonzero(called))
                     row["ds_new_only"]=int(np.count_nonzero(aa))-count
@@ -381,7 +438,8 @@ def process(spec, dest):
                     row["ds_neither"]=ns-count-row["ds_new_only"]-row["ds_lift_only"]
                     diff=np.subtract(a,b,dtype=np.float64)
                     if count!=ns: diff[~called]=0
-                    masks.extend((called,np.abs(diff),diff*diff))
+                    # Reuse the difference buffer after accumulating absolute errors.
+                    masks.extend((called,np.abs(diff),np.square(diff,out=diff)))
                     r=r2=None
                     if count>=3:
                         da=(a if count==ns else a[called]).astype(np.float64)
@@ -394,8 +452,11 @@ def process(spec, dest):
                             r2=r*r
                             row.update(r2_sites=1,sum_r=r,sum_r2=r2,negative_r_sites=int(r<0))
                     base=b
-                for k,arr in zip(cols,masks,strict=True):
-                    per[k]+=arr
+                for idx,(k,arr) in enumerate(zip(cols,masks,strict=True)):
+                    if idx<4:
+                        gt_counts[idx]+=arr
+                    else:
+                        sample_totals[k]+=arr
                     row[k]=int(np.count_nonzero(arr)) if arr.dtype==np.bool_ else float(arr.sum())
                 if weight is None:
                     denom=2*(joint if phase else count)
@@ -403,13 +464,31 @@ def process(spec, dest):
                 else:
                     freq=ratio(float(np.sum(base*weight,where=called)),2*float(np.sum(weight,where=called)))
                 maf=min(freq,1-freq) if freq is not None else None
-                totals.update(row)
-                byfreq[maf_bin(maf)].update(row)
+                results.append((maf_bin(maf),row))
                 data=summary(row,mode)
                 write(out,ch,pos,ref,alt,ix+1,iy+1,int(flip),id1,id2,maf,joint,data["gt_concordance"],
                       row["nonref_pairs"],data["nonref_concordance"],
                       *((row["phased_hets"],row["transitions"],row["switches"],data["switch_discordance"])
                         if phase else (count,data["ds_mae"],data["ds_rmse"],r,r2)))
+            for k,counts in zip(gen,gt_counts,strict=True):
+                sample_totals[k]+=counts
+            return out.getvalue(),results
+
+        batches=blocks(stream,spec["block_size"])
+        workers=spec.get("workers",1)
+        print(f"chr{ch}: {workers} process(es), {ns} shared samples",flush=True)
+        if workers==1:
+            outputs=(calculate(batch,readers,per) for batch in batches)
+        else:
+            require(not phase,"Phase transitions require ordered serial processing")
+            outputs=parallel_blocks(batches,workers,calculate,sources,per)
+        for text,rows in outputs:
+            out.write(text)
+            for group,row in rows:
+                totals.update(row)
+                byfreq[group].update(row)
+            if totals["sites"]%100000 < len(rows):
+                print(f'chr{ch}: {totals["sites"]} matched sites',flush=True)
         for side,reader in zip(("new","lift"),readers):
             require(q[side+"_variants"]==reader.get_variant_ct(),f"Unexpected {side} variant count")
             q[side+"_unmatched_rows"]=reader.get_variant_ct()-totals["sites"]
@@ -572,7 +651,7 @@ def launch(mode,args):
             print(f"SKIP chr{ch}: {reason}")
             parts.append(dict(chrom=ch,skip=reason))
             continue
-        s=dict(chrom=ch,mode=mode,prefixes=[a,b],block_size=args.block_size,
+        s=dict(chrom=ch,mode=mode,prefixes=[a,b],workers=args.workers,block_size=args.block_size,
                force=args.force,allow_swap=args.allow_swap)
         s["identity"]=fingerprint(s)
         parts.append(s)
@@ -595,7 +674,7 @@ def launch(mode,args):
         tag="conc."+mode+"."+ch
         fn=jobs/(ch+".cmd")
         mem,hours=(4,1) if ch=="summary" else (args.memory_gb,args.hours)
-        queue,slots=cpu_slots(args.queue,1,mem,hours)
+        queue,slots=cpu_slots(args.queue,1 if ch=="summary" else args.workers,mem,hours)
         with fn.open("w") as f:
             f.write(f'#!/usr/bin/env bash\n#BSUB -J {tag}\n#BSUB -q {queue}\n#BSUB -n {slots}\n')
             f.write(f'#BSUB -R "span[hosts=1] rusage[mem={mem}GB/host]"\n#BSUB -W {hours}:00\n')

@@ -5,13 +5,14 @@ base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
 cat <<'HELP'
 GU | Archaic segments and local haplotype trees | GRCh38
-  ./gu.sh mask verify              Verify projected exclusion masks for the selected chromosomes
-  ./gu.sh ibdmix check             Validate inputs and compile the CPU scorer
-  ./gu.sh ibdmix plan              Show sample batches, job dependencies and permanent output
-  ./gu.sh ibdmix run               Prepare chromosomes, score batches, merge and publish
-  ./gu.sh phyml check              Check phased genotypes, COJO leads and tree programs
-  ./gu.sh phyml plan               Show the selected chromosomes and locus jobs
-  ./gu.sh phyml run                Infer local trees independently of IBDmix
+  ./gu.sh phyml,ibdmix             Submit both modules independently for YGB
+  ./gu.sh ibdmix,phyml             Submit the same modules in reverse order
+  ./gu.sh ibdmix                   Prepare, score, merge and publish segments
+  ./gu.sh phyml                    Infer local haplotype trees at COJO leads
+  ./gu.sh phyml,ibdmix check       Validate inputs and programs without submission
+  ./gu.sh phyml,ibdmix plan        Preview the jobs without writing files
+  ./gu.sh mask                     Build GRCh38 exclusion masks
+  ./gu.sh mask verify              Verify GRCh38 exclusion masks
   ./gu.paper.sh ibdmix             Summarize published calls for one or both cohorts
   ./gu.paper.sh phyml              Summarize completed trees
 
@@ -20,13 +21,14 @@ GU | Archaic segments and local haplotype trees | GRCh38
     data/gen/archaic/38/mask/      Verified exclusion masks for IBDmix
     data/gen/ygb/38/imp/           YGB imputed PGEN files
     data/gen/1kg/38/pfile/         1KG PGEN files
+    data/gwas/main/common/bald0/gwas/bald0.jma.cojo2   Default PhyML loci
     analysis/gu/ibdmix/38/COHORT/  Jobs, batch files and merge checks
     data/gen/COHORT/38/ibdmix/     Merged calls, sample lists, QC, summary.tsv and READY.json
     analysis/gu/phyml/38/COHORT/   Local trees by COJO filename
 
-  --target 1kg|ygb                 IBDmix [1kg], phyml [ygb]
+  --target ygb|1kg                 Cohort for all selected modules [ygb]
   --chr LIST                       IBDmix [autosome], phyml [autosome,X,XY]
-  --batch-size N                   YGB PSAM rows per batch [10000]
+  --batch-size N                   YGB PSAM rows per batch [100000]
   --parallel-chr N                 Active YGB chromosome pipelines [2]
   --jobs N                         Concurrent tasks per LSF array [8]
   --cores N                        Worker threads for IBDmix [5] or phyml [8]
@@ -35,6 +37,11 @@ GU | Archaic segments and local haplotype trees | GRCh38
   --loci FILE                      GRCh38 COJO file for phyml
   --method LIST                    fasttree [default], phyml or iqtree
 
+  --dir-out DIR                    With both modules, create one subdirectory per module
+  --dir-publish DIR                Permanent IBDmix destination only
+  --loci and --method apply only to phyml. Batch and mask options apply only to ibdmix.
+  With --wait TRUE both LSF workflows are submitted before waiting. Local runs are sequential.
+
   ./gu.sh mask -h                  Mask preparation and verification
   ./gu.sh ibdmix -h                All IBDmix options
   ./gu.sh phyml -h                 All local tree options
@@ -42,19 +49,19 @@ HELP
 }
 case ${1:-} in
   ""|help|-h|--help) usage; exit 0 ;;
-  mask|ibdmix|phyml) ;;
+  mask|ibdmix|phyml|phyml,ibdmix|ibdmix,phyml) ;;
   *) echo 'Unknown module. See ./gu.sh -h' >&2; exit 2 ;;
 esac
 module=$1
 shift
 case " $* " in
-  " "|" -h "*|" --help "*|" help "*|*" -h "*|*" --help "*)
+  " help "*|*" -h "*|*" --help "*)
     if [[ $module == mask ]]; then
         cat <<'HELP'
 GU | Exclusion masks | GRCh38
   ./gu.sh mask locate              Locate source resources
   ./gu.sh mask check               Check resources for the selected chromosomes
-  ./gu.sh mask run                 Project exclusions and generate per-chromosome QC
+  ./gu.sh mask                     Project exclusions and generate per-chromosome QC
   ./gu.sh mask verify              Validate saved masks and receipts
 
   --chr LIST                       Chromosomes [autosome], X covers X and XY

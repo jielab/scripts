@@ -247,7 +247,7 @@ def merge(cfg, c, d):
     paths = defaultdict(list)
     roster_ids = (src / "ids.txt").read_text().splitlines()
     need(sorted({e["batch"] for e in qc["entries"]}) == cfg["batches"][c],
-         f"Prepared batches disagree with plan for chr{c}")
+         f"Unexpected batch partition for chr{c}")
     allids = []
     inventories = {}
     for e in qc["entries"]:
@@ -327,12 +327,12 @@ def merge(cfg, c, d):
 
 
 def published(cfg):
-    """Reuse only an intact publication for this exact cohort, selection and plan."""
+    """Reuse only an intact publication for this same cohort and inputs."""
     dest = Path(cfg["publish"])
     if not dest.exists() or (dest.is_dir() and not any(dest.iterdir())):
         return False
     marker = dest / "READY.json"
-    need(marker.is_file() and load(dest / "plan.json") == cfg,
+    need(marker.is_file() and load(marker).get("run_key") == cfg["run_key"],
          f"Different or incomplete IBDmix results at {dest}. Choose a separate --dir-publish.")
     record = load(marker)
     need(record["chroms"] == cfg["chroms"] and record["target"] == cfg["target"]
@@ -365,9 +365,7 @@ def publish(cfg):
             need(stamp(src) == before and stamp(out)[0] == before[0], f"Copy failed: {src}")
             inventory[rel] = stamp(out)
 
-        save("plan.json")
         save("summary.tsv")
-        need(load(stage / "plan.json") == cfg, "The active GU plan changed")
         for c in cfg["chroms"]:
             tag = "chr" + c
             merge = base / "work" / tag / "merge"
@@ -383,8 +381,9 @@ def publish(cfg):
                                 ("qc", ".index.json"), ("qc", ".segments.tsv")]:
                 save(f"{sub}/{tag}{suffix}")
             save(f"work/{tag}/merge/published.json")
-        dump(stage / "READY.json", dict(grch="38", target=cfg["target"],
-             chroms=cfg["chroms"], files=inventory))
+        ready = {key: cfg[key] for key in ("mode", "grch", "target", "chroms", "refs", "lod",
+                 "min_length", "mask_mode", "run_key", "batch_size")}
+        dump(stage / "READY.json", dict(ready, files=inventory))
         # The staging directory and its destination are on the same filesystem.
         # A concurrent publication into a nonempty destination cannot be replaced.
         os.rename(stage, dest)

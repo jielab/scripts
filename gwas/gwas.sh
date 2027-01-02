@@ -41,7 +41,7 @@ Additional options:
   --memory MB                      PLINK memory budget.
   --step2-threads N                REGENIE step 2 threads per process.
   --typ-dir DIR                    Typed genotype directory.
-  --imputed-dir DIR                Imputed genotype directory.
+  --imputed-dir DIR                Imputed genotypes [DIR_GEN/ygb/38/imp].
   --continuous-covariate-file FILE Table containing continuous covariates.
   --categorical-covariate-file FILE  Table containing categorical covariates.
   --extract FILE                   List of variant IDs to retain.
@@ -58,10 +58,14 @@ Additional options:
 Examples:
   ./gwas.sh sparseGRM --grch 38 --chr 1-22 --sparse-grm FALSE
   phe=/work/sph-huangj/phe/ygb/ygb.phe
-    ./gwas.sh regenie --grch 38 --pheno $phe --type qt --pheno-name bmi,height
-    ./gwas.sh regenie --grch 38 --pheno $phe --type bt --pheno-name bald12,bald13,bald14
-    ./gwas.sh regenie --grch 38 --pheno $phe --type ordinal --pheno-name bald
-    ./gwas.sh regenie --grch 38 --pheno $phe --type t2e --pheno-name cvd_afib.t2e,cvd_cad.t2e,cvd_hfail.t2e,cvd_pad.t2e,mi.t2e,stroke0.t2e,stroke.t2e,stroke_i.t2e,stroke_ih.t2e,stroke_sh.t2e,stroke_o.t2e,stroke_tia.t2e
+  ./gwas.sh regenie --grch 38 --imputed-dir /work/sph-huangj/data/gen/ygb/38/imp \
+    --pheno "$phe" --type qt --pheno-name bmi,height
+  ./gwas.sh regenie --grch 38 --imputed-dir /work/sph-huangj/data/gen/ygb/38/imp \
+    --pheno "$phe" --type bt --pheno-name bald12,bald13,bald14
+  ./gwas.sh regenie --grch 38 --imputed-dir /work/sph-huangj/data/gen/ygb/38/imp \
+    --pheno "$phe" --type ordinal --pheno-name bald
+  ./gwas.sh regenie --grch 38 --imputed-dir /work/sph-huangj/data/gen/ygb/38/imp \
+    --pheno "$phe" --type t2e --pheno-name cvd_afib.t2e,cvd_cad.t2e,cvd_hfail.t2e,cvd_pad.t2e,mi.t2e,stroke0.t2e,stroke.t2e,stroke_i.t2e,stroke_ih.t2e,stroke_sh.t2e,stroke_o.t2e,stroke_tia.t2e
 
 PUBLIC_ENTRY_HELP
             exit 0 ;;

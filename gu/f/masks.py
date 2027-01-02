@@ -311,7 +311,7 @@ def receipt(root, c, refs, deep=False):
     c = "X" if c == "XY" else c
     folder = Path(root) / ("chr" + c)
     marker = folder / "qc.json"
-    need(marker.is_file(), f"Missing {marker}. Run ./gu.sh mask check and ./gu.sh mask run first.")
+    need(marker.is_file(), f"Missing {marker}. Use ./gu.sh mask check followed by ./gu.sh mask.")
     q = load(marker)
     need(
         (q["version"], q["build"], q["format"], q["chrom"], q["length"])
@@ -495,7 +495,6 @@ def run(a, cs):
         cmd = [
             sys.executable,
             str(HERE / "masks.py"),
-            "run",
             "--chr",
             c,
             "--submit",
@@ -559,7 +558,7 @@ def main():
     p = argparse.ArgumentParser(
         prog="./gu.sh mask", allow_abbrev=False, formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
-    p.add_argument("action", choices=("locate", "check", "run", "verify"))
+    p.add_argument("action", nargs="?", choices=("locate", "check", "verify"))
     p.add_argument("--chr", default="autosome", help="Physical X supplies X and XY")
     p.add_argument(
         "--source-root",
@@ -618,7 +617,7 @@ def main():
         "Reference-only CpG mode requires a separate --dir-out",
     )
     preflight(a, cs)
-    if a.action == "run":
+    if a.action is None:
         run(a, cs)
 
 
