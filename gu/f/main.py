@@ -2,6 +2,7 @@
 """GRCh38-only public GU planner and offline LSF workers."""
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -159,16 +160,36 @@ except ModuleNotFoundError as exc:
     sys.exit(f"{exc}. On the login node run ./install.sh run.")
 
 
-def signature():
+def computation_source(path):
+    """Ignore Python formatting, comments and CLI/scheduler-only changes."""
+    if path.suffix != ".py":
+        return path.read_bytes()
+    tree = ast.parse(path.read_bytes())
+    if path.name == "main.py":
+        tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in {"worker", "run_stage", "jobdir", "finished", "complete"}]
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if ast.get_docstring(node, clean=False) is not None:
+                node.body.pop(0)
+    return ast.dump(tree, include_attributes=False).encode()
+
+
+def signature(mode):
+    """Bind receipts to the selected computation, independently of LSF settings."""
+    sources = [HERE / "common.py", HERE / "main.py"]
+    if mode == "ibdmix":
+        sources.extend(HERE / name for name in ("masks.py", "ibd.py", "score.cc"))
+        sources.append(HERE.parents[1] / "0f/archaic_chain.py")
+        src = HERE.parent / "IBDmix"
+        sources.extend((src / "include").rglob("*.h"))
+        sources.extend(src / "src" / (name + ".cc") for name in
+                       ("IBD_Segment", "IBD_Stack", "Segment_Recorders", "lod_calculator"))
+    else:
+        sources.append(HERE / "trees.py")
     h = hashlib.blake2b(digest_size=16)
-    sources = [
-        HERE / name
-        for name in ("common.py", "main.py", "trees.py", "masks.py", "ibd.py", "score.cc")
-    ]
-    sources.append(HERE.parents[1] / "0f/archaic_chain.py")
-    for path in sorted([*sources, *(HERE.parent / "IBDmix").rglob("*")]):
-        if path.suffix in (".py", ".cc", ".h", ".sh"):
-            h.update(path.read_bytes())
+    for path in sorted(sources):
+        h.update(path.name.encode() + b"\0" + computation_source(path) + b"\0")
     return h.hexdigest()
 
 
@@ -213,7 +234,7 @@ def config(mode, a):
         sizes={},
         batches={},
         stamps={},
-        code=signature(),
+        code=signature(mode),
         memory_gb=int(a.memory_cap[:-1]) if a.memory_cap else None,
         python=sys.executable,
         pgenlib=getattr(pgenlib, "__version__", "unknown"),
@@ -426,7 +447,7 @@ def config(mode, a):
 
 
 def check_files(cfg, c):
-    need(signature() == cfg["code"], "gu code changed since submission")
+    need(signature(cfg["mode"]) == cfg["code"], "GU computation changed since submission")
     for f in cfg["common_files"] + cfg["inputs"][c]["files"]:
         st = Path(f).stat()
         need([st.st_size, st.st_mtime_ns] == cfg["stamps"][f], f"changed input {f}")
@@ -436,7 +457,7 @@ def jobdir(cfg, c, stage, i):
     base = Path(cfg["out"])
     if stage == "tree":
         return base / "loci" / cfg["leads"][i - 1]["unit"]
-    return base / "work" / ("chr" + c) / (f"batch{i:03d}" if stage == "score" else stage)
+    return base / "work" / ("chr" + c) / (f"batch{i:03d}" if stage == "batch" else stage)
 
 
 def finished(cfg, c, stage, i=0):
@@ -472,7 +493,7 @@ def worker(cfg, c, stage, i):
         if stage == "pipeline" and not complete(cfg, c):
             batch, = cfg["batches"][c]
             run_stage(cfg, c, "prepare", 0)
-            run_stage(cfg, c, "score", batch)
+            run_stage(cfg, c, "batch", batch)
         run_stage(cfg, c, "merge", 0)
         need(complete(cfg, c), f"Missing chr{c} merge")
         ibd.save_chromosome(cfg, c)
@@ -507,7 +528,7 @@ def run_stage(cfg, c, stage, i):
         if finished(cfg, c, stage, i):
             return
         need(not dest.exists(), f"incomplete published directory {dest}")
-        if stage in ("score", "tree"):
+        if stage in ("batch", "tree"):
             need(finished(cfg, c, "prepare"), f"chr{c} preparation failed")
         temp = dest.with_name(dest.name + ".partial")
         if temp.exists():
@@ -518,11 +539,11 @@ def run_stage(cfg, c, stage, i):
                 ibd.prepare(cfg, c, temp)
             else:
                 index_pvar(cfg, c, temp)
-        elif stage == "score":
+        elif stage == "batch":
             ibd.score(cfg, c, i, temp)
         elif stage == "merge":
             for j in cfg["batches"][c]:
-                need(finished(cfg, c, "score", j), f"missing chr{c} batch {j}")
+                need(finished(cfg, c, "batch", j), f"missing chr{c} batch {j}")
             ibd.merge(cfg, c, temp)
         elif stage == "tree":
             lead = cfg["leads"][i - 1]
@@ -587,7 +608,7 @@ def prepare(a, cfg):
             if cfg["mode"] == "ibdmix":
                 if not complete(cfg, c):
                     for i in cfg["batches"][c]:
-                        finished(cfg, c, "score", i)
+                        finished(cfg, c, "batch", i)
         for i, lead in enumerate(cfg.get("leads", []), 1):
             finished(cfg, lead["c"], "tree", i)
         jobs.mkdir(parents=True, exist_ok=True)
@@ -610,7 +631,10 @@ def dispatch(a, cfg, hpc):
 
     def submit(c, stage, indices=None, deps=None):
         suffix = "merge" if stage == "publish" else stage
-        label = f"gu.{cfg['target']}.{cfg['mode']}.chr{c}.{suffix}"
+        if cfg["mode"] == "ibdmix":
+            label = f"gu.ibdmix.{cfg['target']}.chr{c}.{suffix}"
+        else:
+            label = f"gu.{cfg['target']}.phyml.chr{c}.{suffix}"
         tag = label
         if indices is not None:
             tag += "[" + ranges(indices) + "]%" + str(min(len(indices), a.jobs))
@@ -696,11 +720,11 @@ def dispatch(a, cfg, hpc):
                 continue
             # Only the merge job publishes. A retry reuses successful batches.
             if preview or not complete(cfg, c):
-                todo = [i for i in batches if preview or not finished(cfg, c, "score", i)]
+                todo = [i for i in batches if preview or not finished(cfg, c, "batch", i)]
                 if todo:
                     if preview or not finished(cfg, c, "prepare"):
                         deps = [submit(c, "prepare", deps=deps)]
-                    deps = [submit(c, "score", todo, deps)]
+                    deps = [submit(c, "batch", todo, deps)]
             ends.append(submit(c, "merge", deps=deps))
         missing = [c for c in ibd.LENGTH if c not in saved and c not in cfg["chroms"]]
         if missing:

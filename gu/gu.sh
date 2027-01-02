@@ -7,7 +7,7 @@ cat <<'HELP'
 GU | Archaic segments and local haplotype trees | GRCh38
   ./gu.sh phyml,ibdmix             Submit both modules independently for YGB
   ./gu.sh ibdmix,phyml             Submit the same modules in reverse order
-  ./gu.sh ibdmix                   Single batch: one job. Multiple: prepare, score array, merge
+  ./gu.sh ibdmix                   Single batch: one job. Multiple: prepare, batch array, merge
   ./gu.sh ibdmix --target ygb --chr 1-10
   ./gu.sh ibdmix --target ygb --chr 11-22,X,XY
   Final merge requires saved + selected chromosomes to cover 1-22,X,XY.
@@ -33,7 +33,7 @@ GU | Archaic segments and local haplotype trees | GRCh38
   --chr LIST                       IBDmix [autosome], phyml [autosome,X,XY]
   --batch-size N                   YGB PSAM rows per batch [100000]
   --parallel-chr N                 Maximum active YGB chromosomes [0 = unlimited]
-  --jobs N                         Concurrent score or tree tasks per chromosome array [8]
+  --jobs N                         Concurrent batch or tree tasks per chromosome array [8]
   --cores N                        Worker threads for IBDmix [5] or phyml [8]
   --submit auto|local|hpc          Execution [auto]
   --queue NAME --wait TRUE|FALSE   LSF queue [38], wait for completion [FALSE]

@@ -14,6 +14,16 @@ from common import dump, stamp
 
 
 class SplitRun(unittest.TestCase):
+    def test_computation_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.py"
+            path.write_text("def worker(): return 1\ndef dispatch(): return 'label'\n")
+            original = m.computation_source(path)
+            path.write_text("# note\ndef worker(): return 1\ndef dispatch(): return 'new'\n")
+            self.assertEqual(original, m.computation_source(path))
+            path.write_text("def worker(): return 2\n")
+            self.assertNotEqual(original, m.computation_source(path))
+
     def test_incremental(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as log:
             base = Path(tmp)
@@ -57,8 +67,8 @@ class SplitRun(unittest.TestCase):
                         cmd = call.args[0]
                         tags.append(cmd[cmd.index("-J") + 1])
                         self.assertEqual(cmd[cmd.index("-R") + 1], "span[hosts=1]")
-                    self.assertEqual(tags[:3], ["gu.ygb.ibdmix.chr1." + suffix
-                                                for suffix in ("prepare", "score[1-2]%2", "merge")])
+                    self.assertEqual(tags[:3], ["gu.ibdmix.ygb.chr1." + suffix
+                                                for suffix in ("prepare", "batch[1-2]%2", "merge")])
                     self.assertIn("ended(123)", calls.call_args_list[2].args[0])
                 score.side_effect = [None, RuntimeError("interrupted")]
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
@@ -80,7 +90,7 @@ class SplitRun(unittest.TestCase):
                         [], 0, "Job <123>", "")) as calls:
                     m.dispatch(args, final, True)
                     self.assertEqual(calls.call_count, 3)
-                    self.assertIn("gu.ygb.ibdmix.chrall.merge", calls.call_args.args[0])
+                    self.assertIn("gu.ibdmix.ygb.chrall.merge", calls.call_args.args[0])
                 m.dispatch(args, final, False)
                 self.assertTrue(m.ibd.published(final))
                 self.assertEqual(len((dest / "summary.tsv").read_text().splitlines()), 25)
