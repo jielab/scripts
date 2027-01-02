@@ -83,11 +83,11 @@ def main(base,full=False):
     assert tasks["traits"]==list(SPEC) and len(SPEC)==18 and "ldl" not in SPEC
     assert tasks["backend"]=="LSF" and tasks["cores"]==24 and tasks["queue"]=="38"
     assert tasks["explain"]=="always" and tasks["biom"]==["met"] and tasks["protein_source"]=="off"
-    assert json.loads(call("run","--plan-only","--explain","auto"))["explain"]=="always"
+    assert json.loads(call("run","--plan-only","--explain","always"))["explain"]=="always"
     call("run","--traits","cvd_cad,cvd_cad","--plan-only",ok=False)
     out=base/"results"
     opts=["--data",base/"data","--dir-pgs",base/"gwas/main/common","--analysis-root",out,
-          "--submit","local","--cores",1,"--iterations",8,"--bootstrap",22,
+          "--submit","local","--cores",1,"--bootstrap",22,
           "--budget",8,"--modules",3,"--trees",6]
     call("run","--check-only",*opts)
     assert len(list(out.glob("checks/*/run.json")))==18

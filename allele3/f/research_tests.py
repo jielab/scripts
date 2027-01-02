@@ -21,7 +21,7 @@ from research_common import (Intervals,atomic_json,bed_rows,bh,chrom_name,chrom_
     chromosomes,fmt,html_report,html_table,identity,number,open_text,stable_hash,write_tsv)
 from avi_scan import resolve_vcf,query_file
 from research_common import GEOMETRY_FIELDS, analyze_site
-from gu_segments import NoGuSegments, build_track, cohort_for, inventory, lift_program
+from gu_segments import NoGuSegments, build_track, cohort_for, inventory
 
 OUTCOMES=('multi_ALT','two_ALT','three_ALT','singleton_ALT','observed_biallelic','observed_triallelic','observed_quadallelic')
 METRICS=('mean_avi','sd_site_mean','mean_alt_range','mean_abs_gradient','high_fraction','low_fraction')
@@ -798,11 +798,9 @@ def parser():
     p.add_argument('--atlas-dir',default=os.environ.get('ALLELE_ATLAS_DIR',configured_path('DIR_ANNOT', 'alphagenome/38')))
     p.add_argument('--herv-scan-dir',default=str(__import__('product_paths').defaults()['herv']));p.add_argument('--herv-bed');p.add_argument('--stable-herv-bed')
     p.add_argument('--erv-joined',default=os.environ.get('ALLELE_ERV_JOINED'))
-    p.add_argument('--archaic-dir',default=str(Path(os.environ.get('ALLELE_IBDMIX_ROOT') or configured_path('ANALYSIS_ROOT','gu/ibdmix/38'))/'1kg/raw'),
-                   help='Native flat GU <cohort>/raw directory; build comes from GU metadata')
+    p.add_argument('--archaic-dir',default=str(Path(os.environ.get('ALLELE_IBDMIX_ROOT') or configured_path('DIR_GEN'))/'1kg/38/ibdmix/raw'),
+                   help='Published GU COHORT/38/ibdmix/raw directory')
     p.add_argument('--archaic-track', help='Prepared cohort track.json from the main workflow')
-    p.add_argument('--archaic-chain',default=os.environ.get('ALLELE_CHAIN37TO38') or configured_path('DIR_FILES','liftOver/hg19ToHg38.over.chain.gz'))
-    p.add_argument('--liftover',default=lift_program())
     p.add_argument('--archaic-population',default='ALL');p.add_argument('--archaic-reference',default='all')
     p.add_argument('--archaic-min-carriers',type=int,default=2);p.add_argument('--archaic-min-slod',type=float,default=4);p.add_argument('--archaic-min-bp',type=int,default=50000)
     p.add_argument('--fasta',default=os.environ.get('ALLELE_FASTA',configured_path('DIR_GEN', '1hgp/38/fasta/GRCH38.fasta.gz')));p.add_argument('--no-context',action='store_true')
@@ -863,14 +861,12 @@ def run_locked(a,out,request):
             request['gu_header_skips']=info.get('skipped_chromosomes',{})
             if info.get('status')=='complete':refs.append(identity(info['output']))
         else:
-            units,skipped=inventory(raw,chromosomes(a.chr),a.archaic_chain,a.liftover)
+            units,skipped=inventory(raw,chromosomes(a.chr))
             request['gu_header_skips']=skipped
             if not units:return skip_gu('No usable raw chromosomes: '+str(skipped))
             for c,(build,files) in units.items():
                 refs.append(identity(raw.parent/'jobs'/(c+'.run.meta.tsv')))
                 refs.extend(identity(path) for path,_,_ in files)
-            if any(build=='37' for build,_ in units.values()):
-                refs.extend((identity(a.archaic_chain),identity(shutil.which(a.liftover))))
     source=data_path(Path(a.scan_dir), 'qc') / 'manifest.json'
     if not source.is_file():raise ValueError('Run 3.allele3_scan.sh for this target first: '+str(source))
     meta=json.loads(source.read_text())

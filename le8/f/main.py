@@ -101,15 +101,14 @@ def options():
     p.add_argument("--horizon", type=float, default=10.0, help="years")
     p.add_argument(
         "--explain",
-        choices=["auto", "always", "off"],
+        choices=["always", "off"],
         default="always",
-        help="run all requested assay layers for every disease (auto is an alias for always)",
+        help="run all requested assay layers for every disease",
     )
     p.add_argument("--biom", type=csv, default="met", help="met by default, optional prot,met")
     for key, n, desc in [
         ("seed", 2026, "prespecified random seed"),
         ("bootstrap", 500, "paired family draws"),
-        ("iterations", 150, "legacy compatibility, no effect on the four models"),
         ("trees", 80, "proxy regressor trees"),
         ("budget", 50, "marker cap per panel"),
         ("modules", 6, "modules per panel"),
@@ -186,9 +185,6 @@ def options():
             if not o.protein_scores or not o.protein_scores.is_file():p.error("External source requires --protein-scores FILE")
         elif o.protein_scores:p.error("Specify --protein-source OmicsPred|OOF|FinnGen with a wide file")
         if not o.pathways.is_file():p.error("Missing pathway GMT")
-    # Old CLI invocations should receive the same unconditional behavior.
-    if o.explain == "auto":
-        o.explain = "always"
     if not (2<=o.stack_folds<=10 and 2<=o.outer_folds<=20 and 2<=o.inner_folds<=10 and 1<=o.max_markers<=o.screen):
         p.error('Invalid nested CV configuration')
     if 'prot' not in o.biom or o.explain=='off':
@@ -208,7 +204,6 @@ def options():
         p.error("Invalid --biom")
     if not (
         2 <= o.modules <= o.budget
-        and o.iterations >= 1
         and o.bootstrap >= 20
         and o.trees >= 1
         and 0 <= o.seed <= 4294967295
@@ -374,7 +369,6 @@ def aggregate(o, out):
             "horizon",
             "seed",
             "pgs_provenance",
-            "iterations",
             "bootstrap",
             "trees",
             "budget",

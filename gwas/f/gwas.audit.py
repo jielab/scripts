@@ -44,7 +44,9 @@ def sample_sexes(path, fam=False):
     return result
 
 
-def audit(phe, fam, psam=None, pvar=None, build='37', sex='all', keep=None):
+def audit(phe, fam, psam=None, pvar=None, build='38', sex='all', keep=None):
+    if build != '38':
+        raise ValueError('GRCh38 genotypes required')
     selected = phenotype_keys(phe)
     if keep:
         allowed = set()
@@ -83,7 +85,7 @@ def audit(phe, fam, psam=None, pvar=None, build='37', sex='all', keep=None):
               'genotype_encoding_checked': False,
               'dosage_model': 'REGENIE default: male non-PAR X on 0-2 scale; no recoding'}
     if pvar:
-        last = {"37": 155270560, "38": 156040895}[build]
+        last = 156040895
         labels, regions = Counter(), Counter()
         unmapped_positions = 0
         with open(pvar) as stream:
@@ -124,7 +126,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--phe', required=True); p.add_argument('--fam', required=True)
     p.add_argument('--psam'); p.add_argument('--pvar'); p.add_argument('--keep')
-    p.add_argument('--build', choices=['37','38'], required=True)
+    p.add_argument('--build', choices=['38'], default='38')
     p.add_argument('--sex', choices=['all','male','female'], default='all')
     p.add_argument('--output', required=True)
     a = p.parse_args()

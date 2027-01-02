@@ -265,7 +265,7 @@ def build(entry, argv):
     else:
         module = argv[0] if argv and not argv[0].startswith("-") else ""
     allowed = {"format.sh": {"make-raf", "add-eaf", "format", "thin", "magma", "liftover", "cis", "lead", "mplot", "h2", "pgs", "check", "dedup", "all"},
-               "gwas.sh": {"sparseGRM", "acount", "regenie", "run_plink2", "run_saige", "prep_gwas", "account", "prep_regenie", "filter_variants", "run_regenie"},
+               "gwas.sh": {"sparseGRM", "acount", "regenie", "run_plink2", "run_saige"},
                "compare.sh": {"compare", "ldsc", "shiny"}}
     if {"add-eaf"} & set(module.split(",")) and "," in module:
         raise ValueError("Run add-eaf separately.")
@@ -281,12 +281,11 @@ def build(entry, argv):
         argv = configure_map(argv, module)
     if entry == "gwas.sh":
         build = option(argv, "--grch", "38")
-        if build not in {"37", "38"}:
-            raise ValueError("--grch requires 38 or 37")
-        opposite = "37" if build == "38" else "38"
+        if build != "38":
+            raise ValueError("GWAS requires GRCh38")
         for key in ("--typ-dir", "--imputed-dir", "--output-dir"):
             value = option(argv, key, "")
-            if opposite in Path(value).parts:
+            if {"37", "grch37", "hg19"}.intersection(Path(value.lower()).parts):
                 raise ValueError(f"{key} conflicts with --grch {build}: {value}")
         argv = set_option(argv, "--grch", build)
     mode = os.environ.get("submit", "local")
@@ -477,7 +476,7 @@ def main(argv=None):
     if mode=="hpc" and job.key=="add-eaf" and not dry:
         job=screen_eaf(job)
         if job is None:return 0
-    split = mode == "hpc" and entry == "gwas.sh" and job.key in {"regenie", "run_regenie"}
+    split = mode == "hpc" and entry == "gwas.sh" and job.key == "regenie"
     jobs = regenie_jobs(job) if split else format_jobs(job) if mode == "hpc" and entry == "format.sh" else [job]
     concurrent = min(len(jobs), integer(os.environ.get("GWAS_PHENO_JOBS", str(len(jobs))), "--pheno-jobs")) if len(jobs) > 1 else 1
     directory = Path(os.environ.get("GWAS_PLAN_DIR", str(Path(os.environ["GWAS_ANALYSIS_ROOT"]) / "logs")))

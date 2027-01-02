@@ -29,7 +29,7 @@ Modules:
     prune     Build typed typ.prune.bed/.bim/.fam through the shared GWAS workflow
 
 Pruning options (prune):
-    --grch 37|38  Input build [37]; uses DIR_GEN/ygb/BUILD/typ
+    --grch 38  GRCh38 typed panel [DIR_GEN/ygb/38/typ]
     --typ-dir DIR  Override typed input/output directory
     --chr CSV  Chromosomes [1-22]; X is excluded by default
     --submit local|hpc|auto --threads N --memory-gb N --plan-only
@@ -40,7 +40,7 @@ Conversion options (make-pfile / lift-bed):
     --dir-input DIR --dir-pfile DIR --input-format auto|vcf|bgen|bed
     --grch 37|38 --out-files pgen,bed --split-sex TRUE|FALSE
     --chr CSV --input-prefix PREFIX --sample-file FILE --replace TRUE|FALSE
-    make-pfile defaults to ${DIR_GEN}/1kg/37/vcf and sibling pfile/.
+    make-pfile defaults to ${DIR_GEN}/1kg/38/vcf and sibling pfile/.
     lift-bed requires --dir-in DIR --dir-out DIR --chain-file FILE.
     --bgzip-threads N  BED compression threads [4]
     --plan-only --job-hours N --queue NAME
@@ -54,14 +54,13 @@ Reference alignment (ref-allele):
     --vcf-dosage AUTO|GT|DS|HDS|GP [AUTO: HDS, DS, GP, otherwise GT]
     Default: PLINK 2 --ref-from-fa force --make-pgen. No biallelic or SNP-only filter.
     BGEN: import ref-first using chrN.sample, then correct from FASTA, preserving phase/dosage.
-    For YGB, first run ./crypt.sh from scripts/0crypt once for each input directory.
+    Use coded YGB sample identifiers.
     --dir-samples DIR  Coded FAM or SAMPLE files [--dir-in]. Never use all.sample.
     --ref-fasta FILE   Indexed FASTA for --grch. Absent chromosomes skip. Partial sets fail.
-    --bed-psam FILE   Legacy typ.bed.raw only. Use a PSAM validated by ../0crypt/reuse_psam.py.
+    --bed-psam FILE   Validated PSAM for typ.bed.raw.
     --ref-first   This is a gen.sh option. PLINK 2 has no standalone --ref-first flag.
                   BGEN uses --bgen FILE ref-first by default, even if this option is omitted.
-                  GRCh37 BED uses BIM A1 for FASTA ties (automatic for typ.bed🈲 and
-                  typ.bed.raw). A unique FASTA match always wins. Review all ties.
+                  GRCh37 BED uses BIM A1 for FASTA ties. Review all ties.
                   PGEN, VCF and BCF have explicit REF. Keep that order when reading them.
     Writes chr*.pgen/.pvar/.psam and ref_qc/summary.tsv plus ref_qc/chr*/{qc.tsv,review.tsv.gz,complete.json}.
     Keep ref_qc with the files. Inspect unresolved calls before replacing any source.
@@ -91,7 +90,7 @@ Main options:
     See DIR_RUNTIME/GROUP/state/chr*/{qc.tsv,mapping.tsv.gz,rejected.tsv.gz}.
     Unrelated generic --data projections keep their existing position-only convention.
     --label Y | --traits Y1,Y2,...  One score per trait. Validate every input before submission.
-    --weight-file-format top|cojo|csx  Alias --format. Default csx. Only the selected method is read.
+    --weight-file-format top|cojo|csx  Default csx. Only the selected method is read.
     --gwas-set XXX  GWAS collection under DIR_GWAS [main].
     --dir-weight-file DIR  Trait directory [DIR_GWAS/XXX/common/Y], or common/ for a batch.
     --weight-file FILE  Absolute or relative to the trait directory. Use {Y} in batch overrides.
@@ -109,16 +108,15 @@ Main options:
     --cores N  CPUs per job. --threads optionally caps software threads within the allocation.
     --dir-jobs DIR  Command/log directory [OUTPUT_DIR/logs]
     --wait TRUE|FALSE  Wait for verified LSF completion [FALSE]
-    Final outputs: snp -> DIR_GEN/ygb/37/imp/snp.raw.gz; pgs -> DIR_GWAS/SET/common/Y/pgs/FORMAT/Y.FORMAT.pgs[.gz] (gzip for csx)
+    Final outputs: snp -> DIR_GEN/ygb/38/imp/snp.raw.gz; pgs -> DIR_GWAS/SET/common/Y/pgs/FORMAT/Y.FORMAT.pgs[.gz] (gzip for csx)
     Default PGS: /work/sph-huangj/data/gwas/main/common/bmi/pgs/csx/bmi.csx.pgs.gz
-    APOE output: DIR_GEN/ygb/37/hap/apoe.hap (also in its work directory).
+    APOE output: DIR_GEN/ygb/38/hap/apoe.hap (also in its work directory).
     Logs/intermediates: ANALYSIS_ROOT/gen/{snp,pgs/FORMAT/Y,apoe}; --dir-out overrides the work directory.
     SNP list defaults to $DIR_YGB/common/snp.lst; column 2 + counted allele names the exported columns.
-    --background  Legacy alias for --submit hpc
     YGB_PYTHON  Python override [SHARED_PYTHON from 0f/0os.sh]
     -h, --help  Show options and examples below
 
-Permanent output directories (legacy options remain accepted):
+Permanent output directories:
   --dir-out-pfile DIR
                                   make-pfile: pfiles [input VCF sibling pfile/].
   --dir-out-lift_bed DIR
@@ -129,7 +127,7 @@ Permanent output directories (legacy options remain accepted):
   --dir-out-pgs DIR
                                   Exact publication directory [DIR_GWAS/SET/common/Y/pgs/FORMAT].
   --dir-out-snp DIR
-                                  Published SNP tables [${DIR_GEN}/ygb/37/imp].
+                                  Published SNP tables [${DIR_GEN}/ygb/38/imp].
 
 Additional options:
   --dir-vcf DIR                    Input VCF directory for make-pfile.
@@ -146,62 +144,20 @@ Examples:
   ./gen.sh lift-gen --archaic-vcf --chr autosome,X,XY --submit hpc --wait TRUE
   ./gen.sh lift-gen --archaic-vcf --check --final
 
-# From scripts/gen, after the three sample filesets pass ./crypt.sh in scripts/0crypt.
-G=/work/sph-huangj/data/gen/ygb
-C=autosome,X,XY,Y,MT
-A=/work/sph-huangj/analysis/gen
-F37=/work/sph-huangj/data/gen/1hgp/37/fasta/GRCH37.fasta.gz
-F38=/work/sph-huangj/data/gen/1hgp/38/fasta/GRCH38.fasta.gz
-CHAIN=/work/sph-huangj/files/liftOver/hg19ToHg38.over.chain.gz
-
-# If your reference files are GRCH37.gz and GRCH38.gz, use those paths for F37 and F38.
-# 1. Three independent REF jobs. Each job processes one dataset in chromosome order.
-./gen.sh ref-allele --dir-in "$G/37/typ.bed🈲" --gen-format bed --ref-first --dir-out "$G/37/typ" \
-    --grch 37 --ref-fasta "$F37" --chr "$C" --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-# For the known chr21/22 indel ties, use repair_hap91.sh after reviewing 37/typ.
-# A BGEN ref-first import alone cannot choose between two matching FASTA prefixes.
-./gen.sh ref-allele --dir-in "$G/37/hap.bgen🈲" --gen-format bgen --ref-first --dir-out "$G/37/hap" \
-    --grch 37 --ref-fasta "$F37" --chr "$C" --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-./gen.sh ref-allele --dir-in "$G/37/imp.bgen🈲" --gen-format bgen --ref-first --dir-out "$G/37/imp" \
-    --grch 37 --ref-fasta "$F37" --chr "$C" --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-# WAIT for all three REF jobs to succeed. Check ref_qc/summary.tsv in each output directory.
-# 2. One lift-gen job per available chromosome of each dataset.
-./gen.sh lift-gen --dir-in "$G/37/typ" --dir-out "$G/38/typ" --chr "$C" \
-    --source-fasta "$F37" --ref-fasta "$F38" --chain-file "$CHAIN" --dir-runtime "$A/liftOver" \
-    --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-./gen.sh lift-gen --dir-in "$G/37/hap" --dir-out "$G/38/hap.LIFT" --chr "$C" \
-    --source-fasta "$F37" --ref-fasta "$F38" --chain-file "$CHAIN" --dir-runtime "$A/liftOver" \
-    --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-./gen.sh lift-gen --dir-in "$G/37/imp" --dir-out "$G/38/imp.LIFT" --chr "$C" \
-    --source-fasta "$F37" --ref-fasta "$F38" --chain-file "$CHAIN" --dir-runtime "$A/liftOver" \
-    --submit hpc --cores 20 --memory-gb 80 --walltime 168:00 --wait FALSE
-
-# Read-only checks. The default selects available input autosomes for PFILEs.
-./gen.sh lift-gen --check --dir-in "$G/37/typ" --dir-out "$G/38/typ" --chr autosome,X,XY --final
-./gen.sh lift-gen --check --dir-in "$G/37/hap" --dir-out "$G/38/hap.LIFT" --chr 21,22 --deep --final
-./gen.sh lift-gen --check --dir-in "$G/37/imp" --dir-out "$G/38/imp.LIFT" --chr autosome --final
-./gen.sh lift-gen --archaic-vcf --check --final
-./gen.sh lift-gen --archaic-vcf --check --chr X,XY --final
-
-# After 38/typ is ready: ./phase.sh run --chr autosome,X,XY
-# Compare completed outputs with the two independent lifts:
-# ./compare.sh phase --chr autosome,X,XY
-# ./compare.sh impute --chr autosome,X,XY
+# Input preparation and analysis
+    G=/work/sph-huangj/data/gen/ygb
+    ./gen.sh lift-gen --check --dir-in "$G/37/imp" --dir-out "$G/38/imp.LIFT" --chr autosome,X,XY --final
+    ./phase.sh --miss-filter 2 --chr autosome,X,XY
+    ./compare.sh impute --chr autosome,X,XY --strict
 
 Other examples:
     source ../0f/0os.sh
-    ./gen.sh ref-allele --gen-format pgen --dir-in /work/sph-huangj/data/gen/ygb/37/typ --dir-out /work/sph-huangj/data/gen/ygb/37/typ.NEW --chr autosome,X,XY,Y,MT --cores 20 --submit hpc
     ./gen.sh ref-allele --gen-format vcf --dir-in /path/38/vcf --dir-out /path/38/pfile --chr 20
-    ./gen.sh prune --grch 37
-    ./gen.sh make-pfile --input-format vcf --dir-input "${DIR_GEN}/1kg/37/vcf" --dir-pfile "${DIR_GEN}/1kg/37/pfile" --grch 37
-    # Preserve the three phenotype definitions in f/phe.R, even if REF changes.
+    ./gen.sh prune --grch 38
+    ./gen.sh make-pfile --input-format vcf --dir-input "${DIR_GEN}/1kg/38/vcf" --dir-pfile "${DIR_GEN}/1kg/38/pfile" --grch 38
+    # Set the counted allele for each requested SNP.
     printf 'rs601338 G\nrs17580 T\nrs28929474 C\n' > snp.counted.txt
-    ./gen.sh snp --dir-gen "$G/37" --data imp --label snp --export-allele snp.counted.txt
+    ./gen.sh snp --dir-gen "$G/38" --data imp --label snp --export-allele snp.counted.txt
     ./gen.sh lift-bed --dir-in "${DIR_GEN}/archaic/37/bed" --dir-out "${DIR_GEN}/archaic/38/bed" --chain-file "${DIR_FILES}/liftOver/hg19ToHg38.over.chain.gz"
     # BRiCS, 19 traits. First write commands for inspection, then submit one job per trait.
     traits=ad,asthma,bip,ca_breast,ca_prostate,cd,cvd_afib,cvd_cad,dementia,edu,gout,height,ldl,mdd,poag,ra,stroke_i,t2dm,uc
@@ -210,7 +166,6 @@ Other examples:
     ./gen.sh pgs --label bmi --weight-file-format csx
     ./gen.sh pgs --label bmi --weight-file-format cojo --gwas-set main
     ./gen.sh pgs --label bmi --weight-file-format top --dir-weight-file "$DIR_GWAS/main/common/bmi" --weight-file bmi.top
-    ./gen.sh snp --dir-gen "$DIR_GEN/ygb/37" --data imp --snp-file "$DIR_FILES/Wang_MY.bed" --snp-file-type bed --dir-out "$ANALYSIS_ROOT/gen" --label Wang
 PUBLIC_ENTRY_HELP
     exit 0
 fi
@@ -306,7 +261,7 @@ if [[ $1 == make-af ]]; then
     exec "${WORKFLOW_PYTHON:-python3}" -B "$SCRIPTS_ROOT/gen/f/make_af.py" "$@"
 fi
 
-# Public directory options use --dir-XXX; legacy spellings remain compatible.
+# Normalize project directory options.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     source "${SCRIPTS_ROOT}/0f/cli_dirs.sh"
     script_directory_args "$(realpath -- "${BASH_SOURCE[0]}")" "$@"
@@ -1419,7 +1374,7 @@ if [[ $module == make-pfile ]]; then
 		input_format=vcf
 	fi
 	if [[ -z $dir_input && -z $dir_pfile ]]; then
-		default_build=${grch:-37}
+		default_build=${grch:-38}
 		dir_input=${DIR_GEN}/1kg/$default_build/vcf
 		dir_pfile=${DIR_GEN}/1kg/$default_build/pfile
 		input_format=vcf
@@ -1435,8 +1390,8 @@ if [[ $module == make-pfile ]]; then
 	input_dir=${dir_input%/}
 	# The original YGB arrays use A1 for ties. Plain --bfile assumes A2.
 	case "$(basename -- "$(realpath -m -- "$input_dir")")" in
-		typ.bed🈲|typ.bed.raw) die "Use gen.sh ref-allele --grch 37 --gen-format bed --ref-first for YGB raw BED" ;;
-		hap.bgen🈲|imp.bgen🈲) die "Use gen.sh ref-allele --grch 37 --gen-format bgen for YGB raw BGEN" ;;
+		typ.bed$'\xf0\x9f\x88\xb2'|typ.bed.raw) die "Use gen.sh ref-allele --grch 37 --gen-format bed --ref-first for YGB raw BED" ;;
+		hap.bgen$'\xf0\x9f\x88\xb2'|imp.bgen$'\xf0\x9f\x88\xb2') die "Use gen.sh ref-allele --grch 37 --gen-format bgen for YGB raw BGEN" ;;
 	esac
 	pfile_dir=${dir_pfile%/}
 elif [[ $module == lift-bed ]]; then
@@ -1485,7 +1440,7 @@ case ${1:-} in
         # Reuse the checked, scheduled typed pruning/merge implementation.
         # Explicit user options follow defaults and retain normal GWAS parsing.
         exec bash "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../gwas" && pwd)/gwas.sh" \
-            sparseGRM --grch 37 --chr 1-22 --sparse-grm FALSE "$@"
+            sparseGRM --chr 1-22 --sparse-grm FALSE "$@"
         ;;
     make-af|make-pfile|lift-bed) run_conversion_module "$@"; exit $? ;;
 esac
@@ -2115,7 +2070,7 @@ run_apoe() {
 	# e1: C-T; e2: T-T; e3: T-C; e4: C-C
 	dir0=${DIR_WORK}
 	dirout=$(realpath -m -- "${dir_out:-$ANALYSIS_ROOT/gen/apoe}")
-	dir_gen=${dir_gen:-$DIR_GEN/ygb/37}
+	dir_gen=${dir_gen:-$DIR_GEN/ygb/38}
 	mkdir -p "$dirout/tmp/apoe" "$dirout/jobs" "$dirout/logs"
 
 	cat >"$dirout/jobs/apoe.worker.sh" <<EOF2
@@ -2243,7 +2198,7 @@ while [[ $# -gt 0 ]]; do
 			shift 2
 			;;
         --traits|--trait) pgs_traits=${2:?missing --traits}; shift 2 ;;
-        --format|--weight-file-format) weight_format=${2:?missing --weight-file-format}; shift 2 ;;
+        --weight-file-format) weight_format=${2:?missing --weight-file-format}; shift 2 ;;
         --dir-weight-file) weight_dir=${2:?missing --dir-weight-file}; shift 2 ;;
         --weight-file) weight_file=${2:?missing --weight-file}; shift 2 ;;
         --gwas-set) gwas_set=${2:?missing --gwas-set}; shift 2 ;;
@@ -2301,8 +2256,15 @@ if [[ -n ${pgs_threads:-} ]]; then
     (( pgs_threads <= WORKFLOW_CORES )) || { echo 'ERROR: --pgs-threads exceeds --cores' >&2; exit 2; }
     (( YGB_THREADS >= pgs_threads )) || YGB_THREADS=$pgs_threads
 fi
-pgs_gen=${dir_gen:-$DIR_GEN/ygb/38}
-dir_gen=${dir_gen:-$DIR_GEN/ygb/37}
+dir_gen=${dir_gen:-$DIR_GEN/ygb/38}
+pgs_gen=$dir_gen
+case "$task" in
+    apoe|snp|pgs|all)
+        if [[ ${align_build:-38} != 38 || /${dir_gen,,}/ =~ /(37|hg19|grch37)/ ]]; then
+            echo 'ERROR: genotype analysis requires a GRCh38 panel' >&2
+            exit 2
+        fi ;;
+esac
 case "$task" in
     snp)
         snp_data=${snp_data:-imp}
@@ -2378,7 +2340,7 @@ if [[ $task == ref-allele ]]; then
                 --gen-format "${align_format,,}" --replace "${align_replace^^}" --vcf-dosage "${align_dosage^^}"
                 --threads "$YGB_THREADS" --chrom "${lift_chrs[@]}")
     IMP_ENV=${IMP_ENV:-/work/sph-huangj/.conda/envs/ygb-impute}
-    if [[ ${align_format,,} == bed && $align_build == 37 && ( ${dir_in##*/} == typ.bed🈲 || ${dir_in##*/} == typ.bed.raw ) && $align_first == 0 ]]; then
+    if [[ ${align_format,,} == bed && $align_build == 37 && ( ${dir_in##*/} == typ.bed$'\xf0\x9f\x88\xb2' || ${dir_in##*/} == typ.bed.raw ) && $align_first == 0 ]]; then
         echo "YGB raw BED: applying --ref-first for FASTA ties (BIM A1)."
         align_first=1
     fi
@@ -2478,7 +2440,7 @@ case "$task" in
     lift-gen) : "${dir_out:?ERROR: lift-gen requires --dir-out}" "${chain_file:?ERROR: lift-gen requires --chain-file}"
         [[ -n ${bim_file:-} ]] || : "${dir_in:?ERROR: lift-gen requires --dir-in}" ;;
 esac
-dir_gen=${dir_gen:-$DIR_GEN/ygb/37}
+dir_gen=${dir_gen:-$DIR_GEN/ygb/38}
 # SNP and PGS calculations must use imputed pgen inputs, never typed inputs.
 case "$task" in
     snp|all)

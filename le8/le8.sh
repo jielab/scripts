@@ -58,11 +58,10 @@ LE8 | LE8-Former, matched tails and dated imaging | YGB GRCh38
   --death competing|censor         Death as a competing outcome or censored [competing]
   --horizon YEARS                  Fixed horizon from baseline [10]
   --lag YEARS                      Event-free landmark [0], horizon stays fixed
-  --explain always|auto|off        Additional mechanism panels, independent of --seek [always]
-                                   auto is a compatibility alias for always
+  --explain always|off             Additional mechanism panels, independent of --seek [always]
   --biom met                       NMR explanations [met]. Explicit prot,met adds proteins.
   --modules N --budget N           Modules [6] and max markers [50] per panel
-  --trees N --iterations N         Mechanism trees [80], legacy iterations [150]
+  --trees N                        Mechanism trees [80]
   --bootstrap N --seed N           Paired family resamples [500, min 20], seed [2026]
   --analysis-root DIR              Output [DIR_ANALYSIS/le8]
   --submit auto|local|hpc          Execution [auto]

@@ -19,7 +19,7 @@ Modules:
 
 Options:
   --submit auto|local|hpc          Execution mode [auto]
-  --grch 37|38                     Build [38]; also sets REGENIE PAR boundaries
+  --grch 38                        GRCh38 genotypes and REGENIE PAR boundaries
   --pheno FILE --pheno-name CSV    Phenotype table (FID IID plus named columns)
   --type auto|qt|ordinal|bt|t2e    Ordinal uses a linear trend on ordered scores.
   --event-col NAME                 Event indicator for t2e (0=censored, 1=event)
@@ -31,7 +31,7 @@ Options:
   --chr LIST                       autosome = 1-22, X = non-PAR, XY = PAR1 + PAR2.
                                    Omit to select available autosomes (REGENIE requires 1-22).
   --global-maf FLOAT               Shared allele-count MAF threshold [5e-4]
-  --threads N --jobs N             Threads/process and concurrent chromosomes [4 / 6]
+  --threads N --jobs N             Threads and concurrent workers within CPU and RAM budgets
   --dir-output DIR                 Use separate output roots for different models
   --replace TRUE                   Recompute outputs after settings change
   --plan-only                      Preview submission without running
@@ -117,12 +117,6 @@ tool_path() {
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 helper="$here/f/gwas.py"
 module=${1:-}
-# Normalize saved commands to the public module names before configuring jobs.
-case "$module" in
-	prep_gwas) module=sparseGRM ;;
-	account | prep_regenie | filter_variants) module=acount ;;
-	run_regenie) module=regenie ;;
-esac
 case "$module" in
 	-h | --help | '')
 		usage
@@ -196,10 +190,9 @@ while (($#)); do
 	esac
 	shift 2
 done
-[[ "$grch" == 37 || "$grch" == 38 ]] || die '--grch must be 37 or 38'
-other_build=37; [[ $grch != 37 ]] || other_build=38
+[[ $grch == 38 ]] || die 'GRCh38 is required'
 for build_path in "$typed_dir" "$imputed_dir" "$output_dir"; do
-    [[ /${build_path#/}/ != *"/$other_build/"* ]] || die "Path conflicts with --grch $grch: $build_path"
+    [[ ! /${build_path,,}/ =~ /(37|hg19|grch37)/ ]] || die "Path conflicts with --grch $grch: $build_path"
 done
 case "$type" in auto | qt | ordinal | bt | t2e) ;; *) die 'Invalid --type' ;; esac
 case "$sex" in all|male|female) ;; *) die '--sex must be all, male or female' ;; esac
@@ -460,10 +453,6 @@ setup_trait() {
 	fi
 	root="$(realpath -m -- "$output_dir")"
 	work="$root/tmp/$trait/$method"
-	# Explicit old output roots can still reuse their signed stage plans.
-	if [[ -f "$root/$trait/gwas/$method/run.plan.json" ]]; then
-		work="$root/$trait/gwas/$method"
-	fi
 	mkdir -p "$work"
 	event=${event_col:-${trait%.t2e}.Yt2e}
 	phe="$work/analysis.phe"

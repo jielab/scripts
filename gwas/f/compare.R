@@ -19,7 +19,7 @@ suppressPackageStartupMessages(library(data.table))
 args <- .compare_args
 if (!length(args) || any(args %in% c('-h', '--help'))) {
 	cat('Usage: compare.sh compare --gwas-files A.gz,B.gz[,C.gz] [options]\n',
-			'--output-dir DIR (default ./gwas_compare) --labels CSV --grch 37|38\n',
+			'--output-dir DIR (default ./gwas_compare) --labels CSV --grch 38\n',
 			'--compare-beta TRUE --compare-EAF TRUE\n',
 			'--p-threshold 5e-8 --significant first|either|both (default first)\n',
 			'Input: SNP CHR POS EA NEA P; BETA/EAF required when compared. Mixed builds are matched by SNP ID and alleles.\n',
@@ -51,7 +51,8 @@ if (length(labels) != length(files) || anyDuplicated(labels)) stop('Labels must 
 threshold <- as.numeric(opt[['p-threshold']])
 if (!is.finite(threshold) || threshold <= 0 || threshold > 1) stop('Invalid P threshold')
 if (!opt$significant %in% c('first', 'either', 'both')) stop('Invalid significant selector')
-if (!is.null(opt$grch) && !opt$grch %in% c('37', '38')) stop('Invalid GRCh')
+if (is.null(opt$grch)) opt$grch <- '38'
+if (opt$grch != '38') stop('GRCh38 is required')
 builds <- unique(unlist(lapply(files, function(f) if(file.exists(paste0(f, '.grch'))) trimws(readLines(paste0(f, '.grch'))) else NULL)))
 if (!is.null(opt$grch) && length(unique(c(builds, opt$grch))) > 1L) stop('Inputs do not match the requested GRCh build')
 match_by_id <- identical(opt[['match-by']], 'id') || length(builds) > 1L

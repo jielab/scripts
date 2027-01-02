@@ -7,12 +7,10 @@ case ${1:-} in
 Compare two GRCh38 PLINK 2 datasets by chromosome. Inputs are read-only.
 
 Usage:
-  ./compare.sh --chr autosome,X,XY [--plan-only]
-    LSF per chromosome, imp (new) vs imp.2 (lift), analysis/gen/compare/chr*.*
-  ./compare.sh run|impute|phase|pfile|sites [options]
+  ./compare.sh impute|phase|pfile|sites [options]
 
 Modules:
-  run, impute   Compare 38/imp against 38/imp.LIFT (GT, dosage r, r2, MAE and RMSE).
+  impute        Compare 38/imp against 38/imp.LIFT (GT, dosage r, r2, MAE and RMSE).
   phase         Compare 38/hap against 38/hap.LIFT (GT and phase switches).
   sites         Count exact PVAR matches (CHR, POS, ID, REF, ALT). Local, no genotypes.
   pfile         Compare two explicit PFILE directories with the dosage metrics.
@@ -20,7 +18,7 @@ Modules:
 Options:
   --chr LIST                 Default autosome,X,XY. X is non-PAR, XY is PAR1+PAR2.
   --dir-a DIR --dir-b DIR    Candidate and reference. Tables use new and lift for A and B.
-  --dir-in DIR --dir-lift DIR  Equivalent input names.
+  --memory-gb N --block-size N  LSF memory per chromosome [24 GiB] and sites per read [32].
   --dir-out DIR              Analysis root [ANALYSIS_ROOT/gen/compare/MODULE].
   --submit local|hpc         Run locally or submit one job per chromosome to LSF.
   --queue NAME               LSF queue [38].
@@ -39,60 +37,17 @@ Main results:
 
 Examples:
   cd /work/sph-huangj/scripts/gen
-  ./compare.sh impute --chr autosome,X,XY --submit hpc --queue 38
+  ./compare.sh impute --chr autosome,X,XY --submit hpc --queue 38 --strict
   ./compare.sh phase --chr 22 --submit local
   G=/work/sph-huangj/data/gen/ygb/38
   ./compare.sh sites --dir-a "$G/hap.1" --dir-b "$G/hap.2" --chr autosome,X,XY,Y,MT \
     --qc-b /work/sph-huangj/analysis/gen/phase.2 --ids rs429358,rs7412
-  ./compare.sh pfile --chr 22 --dir-a "$G/imp" --dir-b "$G/imp.LIFT" \
+  ./compare.sh pfile --chr 22 --dir-a "$G/imp.2" --dir-b "$G/imp.LIFT" \
     --dir-out /work/sph-huangj/analysis/gen/compare/chr22 --plan-only
 HELP
         exit 0 ;;
-    --chr)
-        [[ $# == 2 || ( $# == 3 && $3 == --plan-only ) ]] || {
-            echo 'Usage: compare.sh --chr LIST [--plan-only]' >&2; exit 2
-        }
-        base=/work/sph-huangj
-        data=$base/data/gen/ygb/38
-        out=$base/analysis/gen/compare
-        # Reuse the PFILE input checks, resource requests and worker manifests.
-        report=$(bash "${BASH_SOURCE[0]}" pfile --chr "$2" --strict --force \
-            --dir-a "$data/imp" --dir-b "$data/imp.2" --dir-out "$out" \
-            --submit hpc --plan-only)
-        echo "$report"
-        plan=${report##*Plan: }
-        [[ $plan == "$out"/jobs/*/plan.json && -f $plan ]] || exit 1
-        jobs=${plan%/*}
-        for cmd in "$jobs"/chr*.cmd; do
-            name=${cmd##*/}
-            name=${name%.cmd}
-            [[ $name =~ ^chr([1-9]|1[0-9]|2[0-2]|X|XY)$ ]] || exit 1
-            grep -q '^exec .* worker ' "$cmd"
-            sed -i -e "s|^#BSUB -oo .*|#BSUB -oo \"$out/$name.%J.log\"|" \
-                -e "s|^#BSUB -eo .*|#BSUB -eo \"$out/$name.%J.err\"|" \
-                -e 's/^exec //' "$cmd"
-            printf 'cd %q\nname=%q\n' "$out" "$name" >> "$cmd"
-            cat >> "$cmd" <<'WORKER'
-for suffix in summary.tsv maf.tsv variants.tsv.gz samples.tsv.gz qc.json; do
-    src="main/$name/$suffix"
-    dst="$name.$suffix"
-    if [[ ! $src -ef $dst ]]; then
-        ln "$src" "$dst.$LSB_JOBID.tmp"
-        mv -Tf "$dst.$LSB_JOBID.tmp" "$dst"
-    fi
-done
-WORKER
-            bash -n "$cmd"
-        done
-        if [[ ${3:-} == --plan-only ]]; then exit 0; fi
-        for cmd in "$jobs"/chr*.cmd; do
-            echo "Submitting ${cmd##*/}"
-            bsub < "$cmd" | tee -a "$jobs/submitted.log"
-        done
-        exit 0 ;;
-    run) mode=impute ;;
     phase|impute|pfile|sites) mode=$1 ;;
-    *) echo 'Expected run, impute, phase, pfile or sites. See ./compare.sh -h.' >&2; exit 2 ;;
+    *) echo 'Expected impute, phase, pfile or sites. See ./compare.sh -h.' >&2; exit 2 ;;
 esac
 shift
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)

@@ -87,9 +87,13 @@ gwas_runtime_init() {
                 genome_build=${GWAS_ARGS[idx+1]:-}
             fi
         done
-        [[ $genome_build == 38 || $genome_build == 37 ]] || { echo '--grch requires 38 or 37' >&2; return 2; }
+        [[ $genome_build == 38 ]] || { echo 'GWAS requires GRCh38' >&2; return 2; }
+        if [[ /${GWAS_ANALYSIS_ROOT,,}/ =~ /(37|hg19|grch37)/ ]]; then
+            echo "GWAS requires a GRCh38 output root" >&2
+            return 2
+        fi
         case "$GWAS_ANALYSIS_ROOT" in
-            */37|*/38) [[ ${GWAS_ANALYSIS_ROOT##*/} == "$genome_build" ]] || { echo 'GWAS output root conflicts with --grch' >&2; return 2; } ;;
+            */38) [[ ${GWAS_ANALYSIS_ROOT##*/} == "$genome_build" ]] || { echo 'GWAS output root conflicts with --grch' >&2; return 2; } ;;
             *) export GWAS_ANALYSIS_ROOT=${GWAS_ANALYSIS_ROOT%/}/$genome_build ;;
         esac
         export GWAS_GENOME_BUILD=$genome_build

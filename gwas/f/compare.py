@@ -748,12 +748,10 @@ import subprocess
 import sys
 
 
-def build_of(file, *, allow_missing=False):
+def build_of(file):
 	trait = file.name.removesuffix(".gz").removesuffix(".thin")
 	candidates = [Path(str(file) + ".grch"), file.parent.parent / "qc" / (trait + ".grch")]
 	builds = {p.read_text().strip() for p in candidates if p.is_file()}
-	if not builds and allow_missing:
-		return "unknown"
 	if len(builds) != 1 or not builds.issubset({"37", "38"}):
 		raise ValueError("Missing/conflicting genome-build metadata for " + str(file))
 	return next(iter(builds))
@@ -789,11 +787,11 @@ def gwas_compare_project_main():
 	p.add_argument("--category", default="common")
 	p.add_argument("--anchor")
 	p.add_argument("--gwas-files")
-	p.add_argument("--grch", choices=("37", "38"))
+	p.add_argument("--grch", choices=("38",), default="38")
 	p.add_argument(
 		"--require-grch",
-		choices=("37", "38"),
-		help="Require every finalized input to have this build; do not lift comparison copies",
+		choices=("38",),
+		help="Verify GRCh38 metadata for all selected files",
 	)
 	p.add_argument("--dir-out", "--output-dir", dest="output_dir", help="Default: /mnt/d/analysis/gwas/<mode>")
 	p.add_argument("--check-only", choices=("TRUE", "FALSE"), default="FALSE")
@@ -819,16 +817,10 @@ def gwas_compare_project_main():
 		f.name.removesuffix(".gz").removesuffix(".thin") if a.mode == "shiny" else f.name.removesuffix(".gz")
 		for f in files
 	]
-	checked_builds = {}
-	if a.require_grch:
-		if a.grch and a.grch != a.require_grch:
-			p.error("--grch and --require-grch must agree")
-		checked_builds = require_build(files, a.require_grch)
-		a.grch = a.require_grch
+	checked_builds = require_build(files, "38") if a.mode != "ldsc" or a.require_grch else {}
 	out = Path(a.output_dir or (ANALYSIS / a.mode)).resolve()
 	if a.mode == "shiny":
-		a.grch = a.grch or "37"
-		builds = {str(f): build_of(f) for f in files}
+		builds = checked_builds
 		if len(set(builds.values())) != 1:
 			p.error("shiny inputs must share one source GRCh build; harmonize the inputs first")
 		if len(set(labels)) != len(labels):
@@ -868,38 +860,10 @@ def gwas_compare_project_main():
 	manifest = []
 	aligned = []
 	for f in files:
-		build = checked_builds.get(str(f)) or (build_of(f, allow_missing=not a.grch) if a.mode == "compare" else "not_required_for_rsID_LDSC")
+		build = checked_builds.get(str(f), "not_required_for_rsID_LDSC")
 		target = f
-		if a.mode == "compare" and a.grch and build != a.grch:
-			target = out / "inputs" / ("grch" + a.grch) / f.name
-			if a.check_only != "TRUE":
-				chain = {"37": "hg19ToHg38.over.chain.gz", "38": "hg38ToHg19.over.chain.gz"}[build]
-				subprocess.run(
-					[
-						sys.executable,
-						str(Path(__file__).with_name("format.py")),
-						"liftover",
-						"--input",
-						str(f),
-						"--output",
-						str(target),
-						"--qc-prefix",
-						str(target.parent / "qc" / f.stem),
-						"--source-build",
-						build,
-						"--target-build",
-						a.grch,
-						"--chain",
-						str(FILES / "liftOver" / chain),
-						"--liftOver",
-						str(SOFTWARE / "bin/liftOver"),
-					],
-					check=True,
-				)
 		aligned.append(target)
 		manifest.append(dict(trait=f.stem, input=str(f), source_build=build, comparison_input=str(target)))
-	source_builds = {x["source_build"] for x in manifest}
-	match_by_id = a.mode == "compare" and not a.grch and ("unknown" in source_builds or len(source_builds) > 1)
 	out.mkdir(parents=True, exist_ok=True)
 	import csv
 
@@ -917,8 +881,6 @@ def gwas_compare_project_main():
 			args += ["--labels", ",".join(labels)]
 		if a.grch:
 			args += ["--grch", a.grch]
-		if match_by_id:
-			args += ["--match-by", "id"]
 		cmd = [os.environ.get("WORKFLOW_RSCRIPT", str(Path(__file__).resolve().parents[2] / "0f/0os.sh")), str(Path(__file__).with_name("compare.R")), "compare"] + args
 	else:
 		cmd = [sys.executable, str(Path(__file__).with_name("compare.py")), "ldsc-run"] + args

@@ -17,9 +17,11 @@ Modules:
 
 Options:
   --submit auto|local|hpc          Execution mode [auto]
-  --dir-project DIR / --gwas-files CSV Project or explicit GWAS files
+  --dir-project DIR                GWAS project root
+  --gwas-files CSV                 Explicit GWAS files
   --category NAME --anchor NAME    Project category and reference trait
-  --grch 37|38 --require-grch 37|38 Build alignment/requirement
+  --grch 38                        Require GRCh38 metadata for compare and shiny
+  --require-grch 38                Also verify build metadata for rsID-based LDSC
   --dir-output DIR                 Result directory
   --p-threshold N --significant first|either|both Selection
   --run-munge TRUE|FALSE           Prepare LDSC caches [TRUE]
@@ -31,7 +33,6 @@ Additional options:
   --check-only TRUE|FALSE          Check inputs and configuration.
 
 Comparison inputs:
-  --dir-gwas DIR --dir-out DIR     GWAS input and output roots.
   --compare-beta TRUE|FALSE        Compare aligned effect estimates.
   --compare-eaf TRUE|FALSE         Compare effect allele frequencies.
 
@@ -53,31 +54,16 @@ Shiny options:
   --launch-browser TRUE|FALSE      Launch the browser when starting the viewer.
 
 Examples:
-  ./compare.sh run --dir-project PROJECT_DIR --anchor height.EUR --plan-only
-  ./compare.sh ldsc --project-dir PROJECT_DIR --category common
-  ./compare.sh run --p-threshold 0.001 --significant either \
-	--gwas-files /mnt/f/gwas/self/bald.gz,/mnt/f/gwas/main/common/bald/gwas/bald.gz,/mnt/f/gwas/main/common/bald0/gwas/bald0.gz \
-	--labels A,B,C --dir-output /mnt/d/analysis/gwas/compare/bald
+  G=/work/sph-huangj/data/gwas/main
+  ./compare.sh run --dir-project "$G" --category common --anchor height --plan-only
+  ./compare.sh ldsc --dir-project "$G" --category common
+  ./compare.sh shiny --gwas-files "$G/common/bmi/gwas/bmi.gz" --check-only TRUE
 PUBLIC_ENTRY_HELP
             exit 0 ;;
         all) printf 'Use run for the complete workflow; see -h.\n' >&2; exit 2 ;;
     esac
 fi
 if [[ ${1:-} == run ]]; then shift; set -- compare "$@"; fi
-# BEGIN QIMING RESOURCE EXAMPLES (Admin, 2026-11-05)
-# Queue 33: 40 cores / 192 GiB per node. Reserve 10/20/30/40 cores by
-# rounding max(required_cores/40, required_memory_GiB/192) UP to 25% steps.
-# Example for a 24-core, 160-GiB CPU worker:
-#   bsub -q 33 -n 40 -R "span[hosts=1] rusage[mem=160GB/host]" ...
-# A small <=10-core, <=48-GiB job uses -q 33 -n 10; request its actual RAM.
-# For exact CPU counts, use Admin-suggested v4-3t or v3-6t after queueinfo.
-# The examples are allocation guidance, not measured peak RAM for every stage.
-# CPU planning flags for the analysis command below:
-#   --queue 33 --cores 40 --memory-gb 160 --hours 24 --plan-only
-# New HPC plans auto-round slots. Keep tool threads within the allocated total.
-# Details and queue limits: ../0f/HPC_SUBMISSION_POLICY.md
-# END QIMING RESOURCE EXAMPLES
-
 # Resolve shared roots from this checkout, independent of the current directory.
 _paths_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 while [[ ! -f "$_paths_directory/0f/0os.sh" ]]; do

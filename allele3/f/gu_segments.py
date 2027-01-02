@@ -5,8 +5,6 @@ import fcntl
 import gzip
 import json
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import zlib
@@ -25,15 +23,15 @@ class NoGuSegments(ValueError):
     """The optional GU comparison has no usable chromosomes."""
 
 
-def lift_program():
-    return shutil.which(os.environ.get('ALLELE_ARCHAIC_LIFTOVER') or 'liftOver') or shutil.which('liftOver') or ''
-
-
 def cohort_for(raw):
     raw = Path(raw)
-    if raw.name != 'raw' or raw.parent.name not in COHORTS:
-        raise ValueError('Expected GU <1kg|ygb>/raw: ' + str(raw))
-    return raw.parent.name
+    if raw.parts[-3:] != ('38','ibdmix','raw') or raw.parents[2].name not in COHORTS:
+        raise ValueError('Expected COHORT/38/ibdmix/raw: ' + str(raw))
+    cohort = raw.parents[2].name
+    ready = json.loads((raw.parent/'READY.json').read_text())
+    if (ready['grch'],ready['target']) != ('38',cohort):
+        raise ValueError('GU build or cohort mismatch: '+str(raw))
+    return cohort
 
 
 def chromosome_unit(raw, chrom):
@@ -45,16 +43,12 @@ def chromosome_unit(raw, chrom):
     cfg = dict(line.split('\t',1) for line in meta.read_text().splitlines() if '\t' in line)
     refs = cfg.get('refs','').split()
     build = cfg.get('genome_build','').removeprefix('GRCh').removeprefix('b')
-    if build not in ('37','38') or not refs:
+    if build != '38' or not refs:
         raise ValueError('Missing reference list or unsupported genome build: '+str(meta))
-    descriptor = root/'metadata'/(chrom+'.json')
-    if descriptor.is_file():
-        info = json.loads(descriptor.read_text())
-        other = str(info.get('genome_build', build)).removeprefix('GRCh').removeprefix('b')
-        if (other != build or info.get('native_coordinate_system','1-based-exclusive-end') != '1-based-exclusive-end'):
-            raise ValueError('Inconsistent native coordinate metadata: '+str(descriptor))
-    if root.name == 'ygb' and not (root/'samples'/(chrom+'.txt')).is_file():
-        raise ValueError('Missing merged YGB sample list for '+chrom)
+    if cfg.get('coordinate_system') != '1-based-exclusive-end':
+        raise ValueError('Unexpected GU coordinates: '+str(meta))
+    if not (root/'samples'/(chrom+'.txt')).is_file():
+        raise ValueError('Missing chromosome sample list for '+chrom)
     files = []
     populations = defaultdict(set)
     for path in sorted(raw.glob(chrom+'.*.txt.gz')):
@@ -67,30 +61,31 @@ def chromosome_unit(raw, chrom):
         files.append((path,ref,pop))
     if set(populations)!=set(refs) or len({frozenset(p) for p in populations.values()}) != 1:
         raise ValueError('Incomplete reference/population raw files for '+chrom)
-    groups = root/'tmp'/(chrom+'.samples.'+('' if chrom=='chrX' else 'C'+chrom[3:]+'.')+'populations.tsv')
-    if groups.is_file():
-        with groups.open() as stream:
-            expected={row['population'] for row in csv.DictReader(stream,delimiter='\t')}
-        if expected != next(iter(populations.values())):
-            raise ValueError('Raw files disagree with GU population list: '+str(groups))
+    manifest = json.loads((root/'work'/chrom/'merge'/'published.json').read_text())
+    if {p.name for p,_,_ in files} != set(manifest['files']):
+        raise ValueError('Incomplete raw inventory for '+chrom)
     return build, files
 
 
-def inventory(raw, chroms, chain, lift):
+def inventory(raw, chroms):
     raw = Path(raw)
+    cohort_for(raw)
+    ready = json.loads((raw.parent/'READY.json').read_text())
+    for rel, stamp in ready['files'].items():
+        st = (raw.parent/rel).stat()
+        if [st.st_size,st.st_mtime_ns] != stamp:
+            raise ValueError('Changed GU result: '+str(raw.parent/rel))
     units, skipped = {}, {}
     for chrom in chroms:
         try:
             build, files = chromosome_unit(raw, chrom)
-            if build=='37' and (not chain or not Path(chain).is_file() or not lift or not shutil.which(lift)):
-                raise ValueError('GRCh37 calls require hg19ToHg38 chain and liftOver')
             units[chrom] = build, files
         except READ_ERRORS + (KeyError,) as exc:
             skipped[chrom] = str(exc)
     return units, skipped
 
 
-def load_segments(files, chrom, build, options, temp):
+def load_segments(files, chrom, options):
     # Use the same native (start-1,end-1) conversion and LOD/length filters as GU.
     # Import only on workers; metadata-only planners need no scientific packages.
     gu = str(Path(__file__).resolve().parents[2]/'gu/f')
@@ -98,46 +93,24 @@ def load_segments(files, chrom, build, options, temp):
     from ibdmix_layout import native_chunks
     sample_file = files[0][0].parent.parent/'samples'/(chrom+'.txt')
     sample_ids = {line.strip() for line in sample_file.read_text().splitlines() if line.strip()} if sample_file.is_file() else None
-    if sample_ids is not None and not sample_ids:
+    if not sample_ids:
         raise ValueError('Empty chromosome sample list: '+str(sample_file))
     unit = SimpleNamespace(name=chrom,config={'lod_cut':options.archaic_min_slod,'len_cut':options.archaic_min_bp})
     people, events = defaultdict(list), defaultdict(lambda:defaultdict(int))
     selected = [(p,r,pop) for p,r,pop in files if options.archaic_reference in ('all',r)]
     if not selected:
         raise ValueError('Requested archaic reference is absent')
-    src, dst, reject = (temp/n for n in ('source.bed','mapped.bed','rejected.bed'))
-    ids = {}
-    count = unmapped = 0
-    with src.open('w') as stream:
-        for path,ref,pop in selected:
-            with gzip.open(path,'rt') as gz:
-                if not {'ID','chrom','start','end','slod'} <= set(next(csv.reader(gz,delimiter='\t'),())):
-                    raise ValueError('Invalid native header: '+str(path))
-            for frame in native_chunks(path,unit):
-                if sample_ids is not None and not set(frame['ID'].astype(str)).issubset(sample_ids):
-                    raise ValueError('Raw segment IDs absent from chromosome sample list: '+str(path))
-                for r in frame.itertuples(index=False):
-                    key = ids.setdefault((ref,str(r.ID)),len(ids))
-                    stream.write(f'{chrom}\t{r.start}\t{r.end}\t{key}\n')
-                    count += 1
-    mapped = src
-    if count and build=='37':
-        result = subprocess.run([options.liftover,str(src),str(options.archaic_chain),str(dst),str(reject)],capture_output=True,text=True)
-        if result.returncode:
-            raise RuntimeError('liftOver failed: '+result.stderr.strip())
-        mapped = dst
-        with reject.open() as stream:
-            unmapped=sum(1 for line in stream if line.strip() and not line.startswith('#'))
-    keys = list(ids)
-    with mapped.open() as stream:
-        for target,start,end,index in csv.reader(stream,delimiter='\t'):
-            lo,hi,i=int(start),int(end),int(index)
-            if not (0<=lo<hi and 0<=i<len(keys)):
-                raise ValueError('Invalid projected interval for '+chrom)
-            if target==chrom:people[keys[i]].append((lo,hi))
-            else:unmapped+=1
-    if count and not people:
-        raise ValueError('No retained segment mapped to '+chrom)
+    count = 0
+    for path, ref, pop in selected:
+        with gzip.open(path,'rt') as gz:
+            if not {'ID','chrom','start','end','slod'} <= set(next(csv.reader(gz,delimiter='\t'),())):
+                raise ValueError('Invalid native header: '+str(path))
+        for frame in native_chunks(path,unit):
+            if not set(frame['ID'].astype(str)).issubset(sample_ids):
+                raise ValueError('Raw segment IDs absent from chromosome sample list: '+str(path))
+            for r in frame.itertuples(index=False):
+                people[ref,str(r.ID)].append((int(r.start),int(r.end)))
+                count += 1
     for (ref,_),intervals in people.items():
         for _,lo,hi,_ in Intervals((chrom,x,y,ref) for x,y in intervals).rows():
             events[ref][lo]+=1
@@ -153,20 +126,20 @@ def load_segments(files, chrom, build, options, temp):
             active+=change
             last=pos
         coverage.append((chrom,ref,bp,options.archaic_min_carriers))
-    return list(Intervals(rows).rows()),coverage,count,unmapped,selected
+    return list(Intervals(rows).rows()),coverage,count,selected
 
 
 def build_track(raw, out, chroms, options):
     raw,out=Path(raw),Path(out)
     cohort=cohort_for(raw)
     out.mkdir(parents=True,exist_ok=True)
-    units,skipped=inventory(raw,chroms,options.archaic_chain,options.liftover)
+    units,skipped=inventory(raw,chroms)
     coverage,rows,surveyed,files=[],[],{},[]
-    n=unmapped=0
+    n=0
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         for chrom,(build,parts) in units.items():
             try:
-                tracts,cov,count,rejected,selected=load_segments(parts,chrom,build,options,Path(tmp))
+                tracts,cov,count,selected=load_segments(parts,chrom,options)
             except READ_ERRORS as exc:
                 skipped[chrom]=str(exc)
                 continue
@@ -175,7 +148,6 @@ def build_track(raw, out, chroms, options):
             rows.extend(tracts)
             files.extend(identity(p) for p,_,_ in selected)
             n+=count
-            unmapped+=rejected
         index=Intervals(rows)
         path=out/'annotations/archaic.bed'
         write_tsv(Path(tmp)/'track.bed',['#chrom','start0','end0','label'],index.rows())
@@ -190,7 +162,7 @@ def build_track(raw, out, chroms, options):
         assayed_sample_counts=sample_counts,
         input_rows=n,source_builds=surveyed,source_populations=sorted({pop for c in surveyed for _,_,pop in units[c][1]}),
         references=sorted({ref for _,ref,_,_ in coverage}),surveyed_chromosomes=sorted(surveyed,key=chrom_key),
-        skipped_chromosomes=skipped,unmapped_grch37_segments=unmapped,coordinate='GRCh38 BED0',
+        skipped_chromosomes=skipped,coordinate='GRCh38 BED0',
         min_carriers=options.archaic_min_carriers,min_slod=options.archaic_min_slod,min_bp=options.archaic_min_bp,
         selected_reference=options.archaic_reference,output=str(path),
         interpretation='Overlap with unphased GU tracts; the carrier threshold is applied within this cohort and reference.')
@@ -203,8 +175,6 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--raw',required=True,type=Path)
     p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--chain',dest='archaic_chain',required=True)
-    p.add_argument('--liftover',default=lift_program())
     args=p.parse_args()
     args.archaic_min_carriers,args.archaic_min_slod,args.archaic_min_bp,args.archaic_reference=2,4,50000,'all'
     args.out.mkdir(parents=True,exist_ok=True)

@@ -1,4 +1,4 @@
-"""Three hypothesis workflow. Each scan is independent of the old paper pipeline."""
+"""Three hypotheses on GRCh38 multiallelic variants."""
 from __future__ import annotations
 import os, sys, json, shutil, subprocess, tempfile, gzip, csv, argparse, fcntl, time
 from collections import Counter
@@ -282,33 +282,19 @@ def prepare_ancient(a,exe,cache,info):
 
 
 def tracks(a,cache,info):
-    root=env("ALLELE_IBDMIX_ROOT",a.root.parent/"gu/ibdmix/38")
-    default=env("ALLELE_ARCHAIC_CACHE",a.root/"main/archaic_overlap")
+    root=env("ALLELE_IBDMIX_ROOT",env("DIR_GEN","/work/sph-huangj/data/gen"))
     trackdir=cache/"tracts"
-    from gu_segments import build_track, lift_program
+    from gu_segments import build_track
     from types import SimpleNamespace
     for co in ("1kg","ygb"):
-        raw=root/co/"raw"; previous=default/co/"track.json"; out=trackdir/co
+        raw=root/co/"38/ibdmix/raw"; out=trackdir/co
         out.mkdir(exist_ok=True,parents=True)
         (out/"track.json").unlink(missing_ok=True)
         if raw.is_dir():
-            opt=SimpleNamespace(archaic_chain=os.environ.get("ALLELE_CHAIN37TO38",""),
-                 liftover=lift_program(),archaic_min_carriers=2,archaic_min_slod=4,archaic_min_bp=50000,archaic_reference="all")
+            opt=SimpleNamespace(archaic_min_carriers=2,archaic_min_slod=4,archaic_min_bp=50000,archaic_reference="all")
             _,meta=build_track(raw,out,a.chrs,opt)
             info["GU_"+co]=dict(status=meta["status"],surveyed=meta["surveyed_chromosomes"],
                                  skipped=meta["skipped_chromosomes"])
-        elif previous.is_file():
-            meta=json.loads(previous.read_text())
-            if meta.get("status")!="complete":continue
-            local=previous.parent/"annotations/archaic.bed"
-            if local.is_file():meta["output"]=str(local.absolute())
-            if not Path(meta["output"]).is_file():raise FileNotFoundError(meta["output"])
-            # Avoid resolving an old cache's relative annotation path.
-            shutil.copyfile(meta["output"],out/"existing.bed")
-            meta["output"]=str((out/"existing.bed").absolute())
-            (out/"annotations/archaic.bed").unlink(missing_ok=True)
-            atomic_json(out/"track.json",meta)
-            info["GU_"+co]=dict(status="existing_track",path=str(previous))
     os.environ["ALLELE_ARCHAIC_CACHE"]=str(trackdir)
     info["regions"]=hist.regions(a,cache)
 

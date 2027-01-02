@@ -11,7 +11,7 @@ import sys
 
 from product_paths import defaults, configured_path
 from product_paths import data_path
-from gu_segments import COHORTS, GU_CHROMS, inventory, lift_program
+from gu_segments import COHORTS, GU_CHROMS, inventory
 
 MODULE = {'alphagenome':'avi_window_enrichment','herv':'herv_region_enrichment',
           'archaic':'archaic_tract_enrichment','alleles':'alt_impact_similarity'}
@@ -102,16 +102,14 @@ def inputs(out, chroms=AUTOSOMES):
                            ('repeat_mask','ALLELE_REPEAT_MASK_BED',configured_path('DIR_GEN','1hgp/38/genomicSuperDups.bed'))]:
         file=pathenv(env,fallback);add(k,file,[file],False)
     records['repeat_mask']['required']=True
-    gu_root=pathenv('ALLELE_IBDMIX_ROOT',configured_path('ANALYSIS_ROOT','gu/ibdmix/38'))
+    gu_root=pathenv('ALLELE_IBDMIX_ROOT',configured_path('DIR_GEN'))
     cache=pathenv('ALLELE_ARCHAIC_CACHE',out/'main'/'archaic_overlap')
-    chain=pathenv('ALLELE_CHAIN37TO38',configured_path('DIR_FILES','liftOver/hg19ToHg38.over.chain.gz'))
-    lift=lift_program()
     for cohort in COHORTS:
-        raw=gu_root/cohort/'raw'
-        units,skipped=inventory(raw,GU_CHROMS,chain,lift) if raw.is_dir() else ({},{})
+        raw=gu_root/cohort/'38/ibdmix/raw'
+        units,skipped=inventory(raw,GU_CHROMS) if raw.is_dir() else ({},{})
         reason='' if units else ('Missing '+str(raw) if not raw.is_dir() else next(iter(skipped.values()),'No GU inputs'))
         records['archaic/'+cohort]=dict(path=str(raw),status='ready' if units else 'skipped',required=False,
-            reason=reason,chain=str(chain),lift=lift,track=str(cache/cohort/'track.json'),
+            reason=reason,track=str(cache/cohort/'track.json'),
             skipped_chromosomes=skipped,chromosomes=list(units))
     return records
 
@@ -461,7 +459,7 @@ def build_plan(argv, mode, python):
             source=sources['archaic/'+cohort]
             dest=Path(source['track']).parent
             add_job(plan,'gu_track.'+cohort,[python,ROOT/'f/gu_segments.py','--raw',source['path'],
-                    '--out',dest,'--chain',source['chain'],'--liftover',source['lift']],python,
+                    '--out',dest],python,
                     resource=resources(1,8,24),outputs=[source['track'],dest/'annotations/archaic.bed',
                                                        dest/'annotations/archaic_coverage.tsv'])
         for row in studies:

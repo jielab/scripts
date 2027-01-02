@@ -127,7 +127,6 @@ def prepare(cfg, c, d):
             data = payload[:, 8 + l // 4 : 8 + (r + 3) // 4]
             if l % 4:
                 # Withdrawn PSAM rows and X selection can move a batch into a byte.
-                data = payload[:, 8 + l // 4 : 8 + (r + 3) // 4]
                 shifted = data >> (2 * (l % 4))
                 shifted[:, :-1] |= data[:, 1:] << (8 - 2 * (l % 4))
                 data = shifted[:, : (r - l + 3) // 4]
@@ -247,13 +246,18 @@ def merge(cfg, c, d):
     qc = load(src / "prepare.json")
     paths = defaultdict(list)
     roster_ids = (src / "ids.txt").read_text().splitlines()
+    need(sorted({e["batch"] for e in qc["entries"]}) == cfg["batches"][c],
+         f"Prepared batches disagree with plan for chr{c}")
     allids = []
+    inventories = {}
     for e in qc["entries"]:
         labels = (src / (e["name"] + ".ids")).read_text().splitlines()
         need(len(labels) == e["n"], "wrong batch size")
         allids.extend(labels)
         batch = work / ("batch%03d" % e["batch"])
-        inv = load(batch / "inventory.json")
+        if batch not in inventories:
+            inventories[batch] = load(batch / "inventory.json")
+        inv = inventories[batch]
         for ref in cfg["refs"]:
             filename = name(c, e["pop"], ref)
             path = batch / filename
@@ -263,6 +267,8 @@ def merge(cfg, c, d):
         len(set(allids)) == len(allids) and sorted(allids) == sorted(roster_ids),
         "incomplete/duplicate batches",
     )
+    if cfg["target"] == "ygb":
+        need(allids == roster_ids, "YGB batch order differs from the selected PSAM order")
     stats = []
     for filename, items in paths.items():
         header = None
@@ -302,7 +308,8 @@ def merge(cfg, c, d):
         frequency=qc["frequencies"],
     )
     (d / "run.meta.tsv").write_text("".join(f"{k}\t{v}\n" for k, v in meta.items()))
-    dump(d / "published.json", dict(n=len(allids), files=list(paths), stats=stats))
+    dump(d / "published.json", dict(n=len(allids), files=list(paths), stats=stats,
+         raw_stamps={fn: stamp(d / fn) for fn in paths}))
     for sub in ("raw", "jobs", "samples", "qc"):
         (base / sub).mkdir(exist_ok=True)
     tag = "chr" + c
@@ -317,3 +324,69 @@ def merge(cfg, c, d):
     ]:
         shutil.copyfile(original, base / sub / (tag + suffix))
     (base / "jobs" / (tag + ".complete")).write_text("GRCh38\n")
+
+
+def published(cfg):
+    """Reuse only an intact publication for this exact cohort, selection and plan."""
+    dest = Path(cfg["publish"])
+    if not dest.exists() or (dest.is_dir() and not any(dest.iterdir())):
+        return False
+    marker = dest / "READY.json"
+    need(marker.is_file() and load(dest / "plan.json") == cfg,
+         f"Different or incomplete IBDmix results at {dest}. Choose a separate --dir-publish.")
+    record = load(marker)
+    need(record["chroms"] == cfg["chroms"] and record["target"] == cfg["target"]
+         and record["grch"] == "38" and record["files"], f"Invalid {marker}")
+    for rel, expected in record["files"].items():
+        need(stamp(dest / rel) == expected, f"Changed published file: {dest / rel}")
+    return True
+
+
+def publish(cfg):
+    """Install a self-contained directory only after all chromosome merges pass."""
+    from tempfile import TemporaryDirectory
+
+    base = Path(cfg["out"])
+    dest = Path(cfg["publish"])
+    if published(cfg):
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".ibdmix.", dir=dest.parent) as tmp:
+        stage = Path(tmp)
+        inventory = {}
+
+        def save(rel, expected=None):
+            src = base / rel
+            out = stage / rel
+            before = stamp(src)
+            need(expected is None or expected == before, f"Changed merged calls: {src}")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, out)
+            need(stamp(src) == before and stamp(out)[0] == before[0], f"Copy failed: {src}")
+            inventory[rel] = stamp(out)
+
+        save("plan.json")
+        save("summary.tsv")
+        need(load(stage / "plan.json") == cfg, "The active GU plan changed")
+        for c in cfg["chroms"]:
+            tag = "chr" + c
+            merge = base / "work" / tag / "merge"
+            meta = load(merge / "published.json")
+            need(load(merge / "done.json")["stage"] == "merge", f"Missing {tag} merge")
+            need(meta["n"] == load(base / "qc" / (tag + ".prepare.json"))["n"]
+                 and set(meta["raw_stamps"]) == set(meta["files"]) == {row[0] for row in meta["stats"]},
+                 f"Invalid {tag} inventory")
+            for name_, st in meta["raw_stamps"].items():
+                save("raw/" + name_, st)
+            for sub, suffix in [("jobs", ".complete"), ("jobs", ".run.meta.tsv"),
+                                ("samples", ".txt"), ("qc", ".prepare.json"),
+                                ("qc", ".index.json"), ("qc", ".segments.tsv")]:
+                save(f"{sub}/{tag}{suffix}")
+            save(f"work/{tag}/merge/published.json")
+        dump(stage / "READY.json", dict(grch="38", target=cfg["target"],
+             chroms=cfg["chroms"], files=inventory))
+        # The staging directory and its destination are on the same filesystem.
+        # A concurrent publication into a nonempty destination cannot be replaced.
+        os.rename(stage, dest)
+    need(published(cfg), f"Cannot verify {dest}")
+    print("Published", dest, flush=True)

@@ -3,39 +3,21 @@ set -eo pipefail
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ $# == 0 || $1 == help || " $* " == *" -h "* || " $* " == *" --help "* ]]; then
 cat <<'HELP'
-GU | 安装或检查既有 gu 环境
-Usage:
-  ./install.sh deploy /work/sph-huangj/scripts
-  ./install.sh run [--iqtree]
-  ./install.sh check [--iqtree]
-deploy 在单独解压的包内运行。备份 gu/、受影响的 YGB 文件和 0f/ 下的 archaic_chain.py、cli_dirs.sh。
-暂停使用旧脚本的任务后部署。旧代码备份在 scripts 同级 gu_backups/。
-仅向现有 gu 环境补缺失依赖。run 仅在可联网的登录节点执行。
-check 不安装软件，检查导入、建树程序与 C++17/OpenMP/zlib 编译。
-GU_ENV_PREFIX 默认 /work/sph-huangj/.conda/envs/gu。
-如果该目录不在默认位置，设置 GU_ENV_PREFIX。需要时设置 GU_CONDA_EXE。
+GU | Environment checks and dependencies | GRCh38
+  ./install.sh check             Verify tools, libraries and C++17/OpenMP/zlib support
+  ./install.sh run               Add missing dependencies to the existing GU environment
+  --iqtree                       Include IQ-TREE
+  GU_ENV_PREFIX                  Existing environment [/work/sph-huangj/.conda/envs/gu]
+  GU_CONDA_EXE                   Conda executable for installation
 
-Examples:
-  # 在登录节点检查和补齐依赖
-  cd /work/sph-huangj/scripts/gu
-  ./install.sh run
-  ./install.sh check
-  ./gu.sh mask locate --chr 22
-  # 仅使用 IQ-TREE 时需要以下附加命令
-  ./install.sh run --iqtree
-  ./install.sh check --iqtree
+  Install on a networked host. Use check on the offline cluster.
 HELP
 exit 0
-fi
-if [[ $1 == deploy ]]; then
-    [[ $# == 2 ]] || { echo "Usage: ./install.sh deploy /work/sph-huangj/scripts" >&2; exit 2; }
-    exec python3 -B "$base/f/deploy.py" "$2"
 fi
 source "$base/f/runtime.env"
 set -u
 cd "$base/f"
 action=${1:-check}
-if [[ $action == --check ]]; then action=check; fi
 case $action in
     run|check) ;;
     -h|--help) echo './install.sh check|run [--iqtree]'; exit 0 ;;

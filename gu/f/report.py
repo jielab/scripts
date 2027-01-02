@@ -89,17 +89,17 @@ def ibd(root, plan, rows):
                     **totals[c, r],
                 )
             )
-    h = f"<p>LOD ≥ {plan['lod']}，长度 ≥ {plan['min_length']:,} bp。计数按参考和染色体分别汇总。同一个体可能贡献多个片段，同一片段也可能匹配多个参考。</p>"
+    h = f"<p>LOD ≥ {plan['lod']} and length ≥ {plan['min_length']:,} bp. A participant may contribute multiple segments and a segment can match several references.</p>"
     h += table(
         out,
         [
-            ("chr", "染色体"),
-            ("ref", "参考"),
-            ("n", "检测人数"),
-            ("shared", "共同可判定位点"),
-            ("masked", "掩膜位点"),
-            ("native", "原始片段"),
-            ("passed", "通过阈值的片段"),
+            ("chr", "Chromosome"),
+            ("ref", "Reference"),
+            ("n", "Samples"),
+            ("shared", "Shared callable sites"),
+            ("masked", "Masked sites"),
+            ("native", "Raw segments"),
+            ("passed", "Passing segments"),
         ],
     )
     return h, out
@@ -119,18 +119,18 @@ def phy(root, plan, rows):
                     (str(l["row"]), m) in complete and (d / m / "tree.nwk").is_file(),
                     f"Missing tree in {d}",
                 )
-    h = f"<p>成功拟合 {counts['ok']} 棵树，跳过 {counts['skipped']} 条记录。完整记录见 TSV。树叶数表示保留的现代单倍型种类数，古人类参考另外计数。</p>"
+    h = f"<p>Fitted {counts['ok']} trees and skipped {counts['skipped']} records. Modern tip counts exclude archaic references. The TSV includes all records.</p>"
     h += table(
         rows,
         [
             ("snp", "COJO lead"),
-            ("method", "方法"),
-            ("status", "状态"),
-            ("reason", "原因"),
-            ("retained_copies", "合格拷贝"),
-            ("unique_types", "唯一类型"),
-            ("tree_modern_types", "现代树叶"),
-            ("tree_fraction_total", "树覆盖比例"),
+            ("method", "Method"),
+            ("status", "Status"),
+            ("reason", "Reason"),
+            ("retained_copies", "Eligible copies"),
+            ("unique_types", "Unique types"),
+            ("tree_modern_types", "Modern tips"),
+            ("tree_fraction_total", "Tree coverage"),
         ],
         200,
     )
@@ -149,8 +149,6 @@ def main():
     p = argparse.ArgumentParser(prog="./gu.paper.sh", allow_abbrev=False)
     p.add_argument("mode", choices=["ibdmix", "phyml", "run"])
     p.add_argument("--target", choices=["1kg", "ygb", "both"], default="both")
-    p.add_argument("--batches", choices=["ygb"], help=argparse.SUPPRESS)
-    p.add_argument("--grch", choices=["38"], default="38")
     p.add_argument("--dir-out", type=Path)
     p.add_argument("--dir-ibdmix", type=Path)
     p.add_argument("--dir-phyml", type=Path)
@@ -168,11 +166,13 @@ def main():
     for mode in modes:
         for t in targets:
             if mode == "ibdmix":
-                root = a.dir_ibdmix or base / "ibdmix/38"
-                if root.name == "raw":
-                    root = root.parent
-                if not (root / "plan.json").is_file():
-                    root = root / t
+                require(not a.dir_ibdmix or len(targets) == 1, "Use --dir-ibdmix with one --target")
+                root = a.dir_ibdmix or Path(os.environ["GU_REF_ROOT"]) / t / "38/ibdmix"
+                ready = json.loads((root / "READY.json").read_text())
+                require((ready["target"], ready["grch"]) == (t, "38"), f"Unexpected cohort or build: {root}")
+                for rel, stamp in ready["files"].items():
+                    st = (root / rel).stat()
+                    require([st.st_size, st.st_mtime_ns] == stamp, f"Changed {root / rel}")
             else:
                 root = a.dir_phyml or base / "phyml/38" / t / name
             plan = json.loads((root / "plan.json").read_text())
@@ -187,19 +187,19 @@ def main():
             body, data = (ibd if mode == "ibdmix" else phy)(root, plan, rows)
             filename = f"{tag}.{mode}.{t}.tsv"
             tables[filename] = data
-            label = "IBDmix" if mode == "ibdmix" else "COJO 局部树"
+            label = "IBDmix" if mode == "ibdmix" else "Local COJO trees"
             sections.append(
-                f'<section><h2>{t.upper()} · {label}</h2><a href="{quote(filename)}">完整 TSV</a>{body}</section>'
+                f'<section><h2>{t.upper()} · {label}</h2><a href="{quote(filename)}">Full TSV</a>{body}</section>'
             )
     html = (
-        """<!doctype html><html lang="zh"><meta charset="utf-8"><title>GU · GRCh38</title>
+        """<!doctype html><html lang="en"><meta charset="utf-8"><title>GU · GRCh38</title>
 <style>body{margin:3em auto;max-width:1120px;padding:0 4%;font:16px/1.7 system-ui;color:#18344a}
 h1{font-size:32px;border-bottom:3px solid #128777}h2{display:inline-block;margin-right:1em}
 a{color:#007267}section{margin-top:2em}.scroll{overflow:auto;max-height:480px}
 table{border-collapse:collapse;width:100%;text-align:right;font-size:14px}
 th,td{padding:7px 11px;white-space:nowrap}th{background:#17445c;color:white;position:sticky;top:0}
 tr:nth-child(even){background:#eaf3f5}td:first-child{text-align:left}</style>
-<h1>GU · GRCh38 分析汇总</h1><p>本页汇总已完成作业的统计量。局部树的相似性和原始片段数均不能单独证明古人类渗入。</p>"""
+<h1>GU · GRCh38 results</h1><p>Segment counts and tree similarity alone cannot establish archaic introgression.</p>"""
         + "".join(sections)
         + "</html>"
     )
@@ -214,81 +214,8 @@ tr:nth-child(even){background:#eaf3f5}td:first-child{text-align:left}</style>
     print("DONE", dst / page)
 
 
-# Generate PhyML summaries, figures and audits from completed GU results.
-import subprocess
-
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parents[1] / '0f'))
-from workflow_paths import configured_path
-
-
-def phyml_paper_main():
-    parser = argparse.ArgumentParser(prog='gu.paper.sh', description='Generate PhyML summaries, figures and audits from completed GU results.')
-    modules = parser.add_subparsers(dest='module', required=True)
-    report = modules.add_parser('phyml', help='Generate PhyML summaries, figures and audits from completed GU results.')
-    for name, help_text in (
-        ('normalize', 'Normalized results containing phyml/'),
-        ('database', 'Existing results database for carrier validation'),
-        ('dataset-dir', 'Saved dataset containing chr*/phyml.raw.tar.gz'),
-        ('lead-table', 'Original lead table for the audit'),
-        ('dir-phyml', 'Completed locus run or parent containing locus runs')):
-        report.add_argument('--'+name, required=True, type=Path, help=help_text)
-    report.add_argument('--dir-out', '--output', dest='output', type=Path,
-        default=Path(configured_path('ANALYSIS_ROOT', 'gu', 'gu.paper', 'phyml')))
-    args = parser.parse_args()
-    for path in (args.database, args.lead_table):
-        if not path.is_file(): parser.error('Missing input file: '+str(path))
-    if not list((args.normalize/'phyml').glob('**/final/gwas_loci.tsv')):
-        parser.error('--normalize contains no PhyML locus summaries')
-    if not list(args.dataset_dir.glob('chr*/phyml.raw.tar.gz')):
-        parser.error('--dataset-dir contains no saved PhyML archives')
-    runs = sorted({p.parent.parent for p in args.dir_phyml.glob('**/final/evidence_trees.tsv')})
-    if not runs or any(not (run/'loci').is_dir() for run in runs):
-        parser.error('--dir-phyml must contain completed runs with final/evidence_trees.tsv and loci/')
-    output = args.output.resolve()
-    inputs = [args.normalize, args.dataset_dir, args.dir_phyml]
-    if any(path.resolve().is_relative_to(output) or output.is_relative_to(path.resolve()) for path in inputs):
-        parser.error('--dir-out must be separate from the input directories')
-    engine = [sys.executable, str(ROOT/'phyml.py')]
-    rscript = os.environ.get('WORKFLOW_RSCRIPT') or str(ROOT.parents[1]/'0f/0os.sh')
-    commands = [('summary', engine+['report', '--normalize', str(args.normalize),
-        '--database', str(args.database), '--output', str(output/'summary')])]
-    for run in runs:
-        relative = run.relative_to(args.dir_phyml)
-        commands.append(('figures/'+str(relative), [rscript, '--vanilla', str(ROOT/'phyml.R'),
-            '--out', str(run), '--dir-out', str(output/'figures'/relative)]))
-    commands.append(('audit', engine+['audit', '--dataset-dir', str(args.dataset_dir),
-        '--lead-table', str(args.lead_table), '--output', str(output/'audit')]))
-    output.mkdir(parents=True, exist_ok=True)
-    record = dict(status='running', stages=[])
-    def save():
-        temporary = output/'report.json.partial'
-        temporary.write_text(json.dumps(record, indent=2)+'\n')
-        temporary.replace(output/'report.json')
-    save()
-    for stage, command in commands:
-        print('[GU paper] '+stage, flush=True)
-        try:
-            result = subprocess.run(command, check=False)
-        except OSError as exc:
-            record.update(status='failed', error=str(exc), failed_stage=stage); save()
-            raise
-        record['stages'].append(dict(stage=stage, returncode=result.returncode))
-        if result.returncode:
-            record.update(status='failed', failed_stage=stage); save()
-            return result.returncode
-        save()
-    record['status'] = 'complete'; save()
-    return 0
-
-
 if __name__ == "__main__":
-    import sys
-    if sys.argv[1:2] == ["paper"]:
-        del sys.argv[1]
-        raise SystemExit(phyml_paper_main())
-    else:
-        try:
-            main()
-        except (OSError, ValueError, KeyError) as e:
-            sys.exit(f"GU report: {e}")
+    try:
+        main()
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(f"GU report: {e}")
